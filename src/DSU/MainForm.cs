@@ -511,7 +511,7 @@ public sealed class MainForm : Form
 
     void UpdateProgress()
     {
-        if (IsDisposed) return;
+        if (IsDisposed || _selfUpdating) return;
         bool on = _state.JobRunning;
         _progress.Visible = on;
         if (!on)
@@ -815,20 +815,49 @@ public sealed class MainForm : Form
         else e.Cancel = true;
     }
 
+    bool _selfUpdating;
+
     async Task ApplySelfUpdate()
     {
-        if (_state.NewDsu == null) return;
+        if (_state.NewDsu == null || _selfUpdating) return;
+        var rel = _state.NewDsu;
+        _selfUpdating = true;
         _bannerButton.Enabled = false;
+        // The bottom panel shows the DSU download, then "restarting".
+        _progress.Visible = true;
+        _progIcon.Image = Icon?.ToBitmap();
+        void Show(int pct)
+        {
+            if (pct >= 0)
+            {
+                _progText.Text = Loc.F("self_downloading", rel.Tag, pct);
+                _progBar.Style = ProgressBarStyle.Continuous;
+                _progBar.Value = Math.Clamp(pct, 0, 100);
+            }
+            else
+            {
+                _progText.Text = Loc.F("self_restarting", rel.Tag);
+                _progBar.Style = ProgressBarStyle.Marquee;
+                _progBar.MarqueeAnimationSpeed = 30;
+            }
+        }
+        Show(0);
         try
         {
-            if (await SelfUpdate.ApplyAsync(_state.NewDsu))
+            if (await SelfUpdate.ApplyAsync(rel, new Progress<int>(Show)))
+            {
+                await Task.Delay(1200); // let the user read "restarting"
                 _tray.ExitApp();
+                return;
+            }
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, Loc.F("self_fail", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { _bannerButton.Enabled = true; }
+        _selfUpdating = false;
+        _bannerButton.Enabled = true;
+        UpdateProgress();
     }
 
     // ---- settings -------------------------------------------------------------------------

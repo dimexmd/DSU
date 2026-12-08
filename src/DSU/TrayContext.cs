@@ -18,7 +18,7 @@ public sealed class TrayContext : ApplicationContext
     MainForm? _form;
     bool _badge;
 
-    public TrayContext(bool startHidden)
+    public TrayContext(bool startHidden, bool afterUpdate = false)
     {
         _ui.CreateControl(); // installs the WinForms SynchronizationContext
         Loc.Lang = _state.Settings.Language;
@@ -53,6 +53,8 @@ public sealed class TrayContext : ApplicationContext
         _timer.Tick += async (_, _) => await RunCheck();
 
         if (!startHidden) ShowForm();
+        if (afterUpdate)
+            _tray.ShowBalloonTip(5000, Loc.T("app_title"), Loc.F("self_updated", SelfUpdate.DisplayVersion), ToolTipIcon.Info);
 
         var s = _state.Settings;
         bool overdue = s.LastCheck == null || DateTime.Now - s.LastCheck > TimeSpan.FromHours(Math.Max(1, s.CheckIntervalHours));

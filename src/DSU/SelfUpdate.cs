@@ -82,7 +82,8 @@ public static class SelfUpdate
     /// Downloads the new exe next to the current one, swaps them (a running exe can be renamed)
     /// and restarts. Returns false if the folder isn't writable — then the release page is opened.
     /// </summary>
-    public static async Task<bool> ApplyAsync(Release r, CancellationToken ct = default)
+    /// <param name="progress">Download percent 0..100, then -1 while files are swapped.</param>
+    public static async Task<bool> ApplyAsync(Release r, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         var exe = Environment.ProcessPath!;
         if (r.AssetUrl == null) { OpenUrl(r.PageUrl); return false; }
@@ -92,10 +93,23 @@ public static class SelfUpdate
             using (var http = NewClient())
             {
                 http.Timeout = TimeSpan.FromMinutes(10);
-                await using var s = await http.GetStreamAsync(r.AssetUrl, ct);
+                using var resp = await http.GetAsync(r.AssetUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                resp.EnsureSuccessStatusCode();
+                long total = resp.Content.Headers.ContentLength ?? 0;
+                await using var s = await resp.Content.ReadAsStreamAsync(ct);
                 await using var f = File.Create(newFile);
-                await s.CopyToAsync(f, ct);
+                var buf = new byte[81920];
+                long done = 0;
+                int last = -1, n;
+                while ((n = await s.ReadAsync(buf, ct)) > 0)
+                {
+                    await f.WriteAsync(buf.AsMemory(0, n), ct);
+                    done += n;
+                    int pct = total > 0 ? (int)(done * 100 / total) : -1;
+                    if (pct != last) { last = pct; progress?.Report(pct); }
+                }
             }
+            progress?.Report(-1);
             var old = exe + ".old";
             if (File.Exists(old)) File.Delete(old);
             File.Move(exe, old);

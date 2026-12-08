@@ -55,7 +55,7 @@ static class Program
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (_, e) => ReportError(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) LogError(ex); };
-            Application.Run(new TrayContext(startHidden: args.Contains("--minimized")));
+            Application.Run(new TrayContext(startHidden: args.Contains("--minimized"), afterUpdate: afterUpdate));
         }
         finally
         {

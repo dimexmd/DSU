@@ -144,6 +144,9 @@ public static class Loc
         ["self_err"] = ("Не удалось проверить: {0}", "Nu s-a putut verifica: {0}"),
         ["set_testbuilds"] = ("Получать тестовые версии DSU", "Primește versiunile de test DSU"),
         ["col_action"] = ("", ""),
+        ["self_downloading"] = ("Обновление DSU до {0}: скачивание {1}%", "Actualizare DSU la {0}: descărcare {1}%"),
+        ["self_restarting"] = ("DSU {0} скачан — перезапуск…", "DSU {0} descărcat — repornire…"),
+        ["self_updated"] = ("DSU обновлён до версии {0}", "DSU a fost actualizat la versiunea {0}"),
         ["self_fail"] = ("Не удалось обновить DSU: {0}", "Nu s-a putut actualiza DSU: {0}"),
 
         ["job_running"] = ("Обновление {0} из {1}", "Actualizare {0} din {1}"),
