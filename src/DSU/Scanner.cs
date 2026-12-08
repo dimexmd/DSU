@@ -1,0 +1,174 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace DSU;
+
+/// <summary>Finds installed programs: registry (all hives/views), Store apps, portable folders.</summary>
+public static class Scanner
+{
+    const string UninstallPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    public static List<InstalledApp> Scan(IEnumerable<string> portableFolders)
+    {
+        var list = new List<InstalledApp>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        ReadRegistry(RegistryHive.LocalMachine, RegistryView.Registry64, InstallScope.Machine, list, seen);
+        ReadRegistry(RegistryHive.LocalMachine, RegistryView.Registry32, InstallScope.Machine, list, seen);
+        ReadRegistry(RegistryHive.CurrentUser, RegistryView.Registry64, InstallScope.User, list, seen);
+        ReadRegistry(RegistryHive.CurrentUser, RegistryView.Registry32, InstallScope.User, list, seen);
+
+        foreach (var a in ScanStore())
+            if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
+
+        foreach (var folder in portableFolders)
+            foreach (var a in ScanPortable(folder))
+                if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
+
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    static void ReadRegistry(RegistryHive hive, RegistryView view, InstallScope scope, List<InstalledApp> list, HashSet<string> seen)
+    {
+        try
+        {
+            using var b = RegistryKey.OpenBaseKey(hive, view);
+            using var u = b.OpenSubKey(UninstallPath);
+            if (u == null) return;
+            foreach (var sub in u.GetSubKeyNames())
+            {
+                try
+                {
+                    using var k = u.OpenSubKey(sub);
+                    if (k == null) continue;
+                    var name = (k.GetValue("DisplayName") as string)?.Trim();
+                    if (string.IsNullOrEmpty(name)) continue;
+                    if (k.GetValue("SystemComponent") is int sc && sc == 1) continue;
+                    if (k.GetValue("ParentKeyName") != null) continue;
+                    if (k.GetValue("ReleaseType") is string rt &&
+                        (rt.Contains("Update", StringComparison.OrdinalIgnoreCase) || rt.Contains("Hotfix", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    var ver = (k.GetValue("DisplayVersion") as string)?.Trim() ?? "";
+                    if (!seen.Add(name + "|" + ver)) continue;
+                    list.Add(new InstalledApp
+                    {
+                        Name = name,
+                        Version = ver,
+                        Publisher = (k.GetValue("Publisher") as string)?.Trim() ?? "",
+                        Scope = scope,
+                        InstallLocation = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"'),
+                    });
+                }
+                catch { }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>Store apps via one short PowerShell call (only on each check, not in the background).</summary>
+    static List<InstalledApp> ScanStore()
+    {
+        var res = new List<InstalledApp>();
+        try
+        {
+            var psi = new ProcessStartInfo("powershell.exe",
+                "-NoProfile -NonInteractive -Command \"Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation | ConvertTo-Json -Compress\"")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+            };
+            using var p = Process.Start(psi);
+            if (p == null) return res;
+            var json = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(30000);
+            if (string.IsNullOrWhiteSpace(json)) return res;
+            using var doc = JsonDocument.Parse(json);
+            IEnumerable<JsonElement> items = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray()
+                : new[] { doc.RootElement };
+            foreach (var e in items)
+            {
+                var name = e.TryGetProperty("Name", out var n) ? n.GetString() : null;
+                if (string.IsNullOrEmpty(name)) continue;
+                res.Add(new InstalledApp
+                {
+                    Name = name,
+                    Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
+                    Scope = InstallScope.Store,
+                    InstallLocation = e.TryGetProperty("InstallLocation", out var l) ? l.GetString() : null,
+                });
+            }
+        }
+        catch { }
+        return res;
+    }
+
+    static readonly string[] SkipExe = { "unins", "uninst", "update", "crash", "helper", "setup", "install", "report", "elevat", "service" };
+
+    /// <summary>Each subfolder = one program; version is read from its main .exe.</summary>
+    static List<InstalledApp> ScanPortable(string root)
+    {
+        var res = new List<InstalledApp>();
+        try
+        {
+            if (!Directory.Exists(root)) return res;
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                var exe = PickMainExe(dir);
+                if (exe == null) continue;
+                var fvi = FileVersionInfo.GetVersionInfo(exe);
+                var name = !string.IsNullOrWhiteSpace(fvi.ProductName) ? fvi.ProductName!.Trim() : Path.GetFileName(dir);
+                var ver = (fvi.ProductVersion ?? fvi.FileVersion ?? "").Split(' ', '+')[0].Trim();
+                res.Add(new InstalledApp
+                {
+                    Name = name,
+                    Version = ver,
+                    Publisher = fvi.CompanyName?.Trim() ?? "",
+                    Scope = InstallScope.Portable,
+                    InstallLocation = dir,
+                });
+            }
+        }
+        catch { }
+        return res;
+    }
+
+    static string? PickMainExe(string dir)
+    {
+        try
+        {
+            var exes = Directory.GetFiles(dir, "*.exe", SearchOption.TopDirectoryOnly)
+                .Where(f => !SkipExe.Any(s => Path.GetFileName(f).Contains(s, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (exes.Count == 0) return null;
+            var folder = Path.GetFileName(dir);
+            var byName = exes.FirstOrDefault(f =>
+                folder.StartsWith(Path.GetFileNameWithoutExtension(f), StringComparison.OrdinalIgnoreCase) ||
+                Path.GetFileNameWithoutExtension(f).StartsWith(folder, StringComparison.OrdinalIgnoreCase));
+            return byName ?? exes.OrderByDescending(f => new FileInfo(f).Length).First();
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Loose name comparison between registry names and winget names (winget may cut names with "…").</summary>
+    public static string Norm(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var c in s.TrimEnd('…'))
+            if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+        return sb.ToString();
+    }
+
+    public static bool SameApp(string a, string b)
+    {
+        var x = Norm(a); var y = Norm(b);
+        if (x.Length == 0 || y.Length == 0) return false;
+        if (x == y) return true;
+        // prefix match, but only for meaningful lengths
+        return (x.Length >= 5 && y.StartsWith(x)) || (y.Length >= 5 && x.StartsWith(y));
+    }
+}

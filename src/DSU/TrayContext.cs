@@ -1,0 +1,150 @@
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
+namespace DSU;
+
+/// <summary>Tray icon, schedule and the main window. Idle cost: one timer, nothing polls.</summary>
+public sealed class TrayContext : ApplicationContext
+{
+    readonly AppState _state = new();
+    readonly NotifyIcon _tray;
+    readonly Control _ui = new();
+    readonly System.Windows.Forms.Timer _timer = new();
+    readonly EventWaitHandle _showEvent;
+    readonly RegisteredWaitHandle _showWait;
+    readonly Icon _icon, _iconBadge;
+    MainForm? _form;
+    bool _badge;
+
+    public TrayContext(bool startHidden)
+    {
+        _ui.CreateControl(); // installs the WinForms SynchronizationContext
+        Loc.Lang = _state.Settings.Language;
+
+        _icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? SystemIcons.Application;
+        _iconBadge = MakeBadgeIcon(_icon);
+
+        _tray = new NotifyIcon { Icon = _icon, Visible = true, Text = Loc.T("app_title") };
+        _tray.DoubleClick += (_, _) => ShowForm();
+        _tray.BalloonTipClicked += (_, _) => ShowForm();
+        BuildMenu();
+
+        _state.Changed += OnChanged;
+        _state.NewUpdatesFound += OnNewUpdates;
+
+        // A second DSU.exe launch signals this event: show the window.
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent,
+            (_, _) => _ui.BeginInvoke(new Action(ShowForm)), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        _timer.Tick += async (_, _) => await RunCheck();
+
+        if (!startHidden) ShowForm();
+
+        var s = _state.Settings;
+        bool overdue = s.LastCheck == null || DateTime.Now - s.LastCheck > TimeSpan.FromHours(Math.Max(1, s.CheckIntervalHours));
+        // Started with Windows: give the system a minute before the first check.
+        Schedule(overdue ? TimeSpan.FromSeconds(startHidden ? 60 : 2) : null);
+    }
+
+    void BuildMenu()
+    {
+        var m = new ContextMenuStrip();
+        m.Items.Add(Loc.T("tray_open"), null, (_, _) => ShowForm());
+        m.Items.Add(Loc.T("tray_check"), null, async (_, _) => await RunCheck());
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add(Loc.T("tray_exit"), null, (_, _) => ExitApp());
+        var old = _tray.ContextMenuStrip;
+        _tray.ContextMenuStrip = m;
+        old?.Dispose();
+    }
+
+    public void LanguageChanged()
+    {
+        BuildMenu();
+        OnChanged();
+    }
+
+    public async Task RunCheck()
+    {
+        _timer.Stop();
+        await _state.CheckAsync(notify: true);
+        Schedule(null);
+    }
+
+    void Schedule(TimeSpan? delay)
+    {
+        _timer.Stop();
+        var s = _state.Settings;
+        var interval = TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours, 1, 168));
+        var wait = delay ?? ((s.LastCheck ?? DateTime.Now) + interval - DateTime.Now);
+        if (wait < TimeSpan.FromSeconds(1)) wait = TimeSpan.FromSeconds(1);
+        _state.NextCheck = DateTime.Now + wait;
+        _timer.Interval = (int)Math.Min(wait.TotalMilliseconds, int.MaxValue);
+        _timer.Start();
+        OnChanged();
+    }
+
+    public void Reschedule() => Schedule(null);
+
+    void OnChanged()
+    {
+        int n = _state.Actionable.Count();
+        bool badge = n > 0;
+        if (badge != _badge) { _badge = badge; _tray.Icon = badge ? _iconBadge : _icon; }
+        var tip = n > 0 ? $"{Loc.T("app_title")}\n{Loc.F("notify_title", n)}" : Loc.T("app_title");
+        _tray.Text = tip.Length > 63 ? tip[..63] : tip;
+        _form?.RefreshAll();
+    }
+
+    void OnNewUpdates(List<UpdateItem> fresh)
+    {
+        if (!_state.Settings.NotifyOnUpdates) return;
+        var names = string.Join(", ", fresh.Take(4).Select(i => i.Name));
+        if (fresh.Count > 4) names += " " + Loc.F("notify_more", fresh.Count - 4);
+        _tray.ShowBalloonTip(8000, Loc.F("notify_title", fresh.Count), names, ToolTipIcon.Info);
+    }
+
+    void ShowForm()
+    {
+        if (_form == null || _form.IsDisposed)
+            _form = new MainForm(_state, this, _icon);
+        _form.RefreshAll();
+        _form.Show();
+        if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+        _form.Activate();
+    }
+
+    public void ExitApp()
+    {
+        _timer.Stop();
+        _tray.Visible = false;
+        _showWait.Unregister(null);
+        _showEvent.Dispose();
+        _form?.AllowClose();
+        _form?.Close();
+        _tray.Dispose();
+        ExitThread();
+    }
+
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+
+    /// <summary>Tray icon with an orange dot when updates are waiting.</summary>
+    static Icon MakeBadgeIcon(Icon baseIcon)
+    {
+        using var src = new Icon(baseIcon, 32, 32);
+        using var bmp = src.ToBitmap();
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var white = new SolidBrush(Color.White);
+            using var orange = new SolidBrush(Color.FromArgb(234, 120, 20));
+            g.FillEllipse(white, 17, 0, 15, 15);
+            g.FillEllipse(orange, 19, 2, 11, 11);
+        }
+        var h = bmp.GetHicon();
+        var icon = (Icon)Icon.FromHandle(h).Clone();
+        DestroyIcon(h);
+        return icon;
+    }
+}

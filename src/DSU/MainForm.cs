@@ -1,0 +1,659 @@
+using System.Diagnostics;
+
+namespace DSU;
+
+public sealed class MainForm : Form
+{
+    enum View { Updates, All, Unknown, Ignored, Log, Settings }
+
+    static readonly Color Bg = Color.FromArgb(243, 244, 246);
+    static readonly Color NavBg = Color.FromArgb(236, 238, 242);
+    static readonly Color NavSel = Color.FromArgb(226, 232, 243);
+    static readonly Color Accent = Color.FromArgb(15, 98, 201);
+    static readonly Color Muted = Color.FromArgb(91, 97, 107);
+    static readonly Color Orange = Color.FromArgb(138, 75, 6);
+    static readonly Color Red = Color.FromArgb(163, 25, 31);
+    static readonly Color Green = Color.FromArgb(13, 107, 54);
+    static readonly Color Gray = Color.FromArgb(107, 111, 120);
+
+    readonly AppState _state;
+    readonly TrayContext _tray;
+    View _view = View.Updates;
+    bool _allowClose;
+
+    readonly Panel _nav = new();
+    readonly Dictionary<View, Button> _navButtons = new();
+    readonly Label _navFooter = new();
+    readonly Label _title = new();
+    readonly Label _sub = new();
+    readonly Button _btnCheck = new();
+    readonly Button _btnUpdateAll = new();
+    readonly Button _btnLang = new();
+    readonly TextBox _search = new();
+    readonly Panel _toolbar = new();
+    readonly Panel _banner = new();
+    readonly Label _bannerText = new();
+    readonly Button _bannerButton = new();
+    readonly BufferedListView _list = new();
+    readonly ContextMenuStrip _menu = new();
+    Panel _settings = new();
+
+    public MainForm(AppState state, TrayContext tray, Icon icon)
+    {
+        _state = state;
+        _tray = tray;
+        Icon = icon;
+        Font = new Font("Segoe UI", 9.75f);
+        BackColor = Bg;
+        Size = new Size(1120, 740);
+        MinimumSize = new Size(900, 560);
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.Dpi;
+
+        BuildNav();
+        var main = BuildMain();
+        Controls.Add(main);
+        Controls.Add(_nav);
+
+        ApplyTexts();
+        ShowView(View.Updates);
+    }
+
+    public void AllowClose() => _allowClose = true;
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // The window closes to the tray; "Exit" is in the tray menu.
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    // ---- layout ---------------------------------------------------------------------------
+
+    void BuildNav()
+    {
+        _nav.Dock = DockStyle.Left;
+        _nav.Width = 220;
+        _nav.BackColor = NavBg;
+        _nav.Padding = new Padding(10, 14, 10, 12);
+
+        var logo = new Label
+        {
+            Text = "DIMEX Software Updater",
+            Font = new Font("Segoe UI Semibold", 10.5f),
+            Dock = DockStyle.Top,
+            Height = 40,
+            Padding = new Padding(6, 0, 0, 0),
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+
+        _navFooter.Dock = DockStyle.Bottom;
+        _navFooter.Height = 44;
+        _navFooter.ForeColor = Muted;
+        _navFooter.Font = new Font("Segoe UI", 8.75f);
+        _navFooter.Padding = new Padding(6, 0, 0, 0);
+
+        var views = new[] { View.Updates, View.All, View.Unknown, View.Ignored, View.Log };
+        // Docked Top controls stack in reverse order of adding.
+        var settingsBtn = MakeNavButton(View.Settings);
+        settingsBtn.Dock = DockStyle.Bottom;
+        _nav.Controls.Add(settingsBtn);
+        _nav.Controls.Add(_navFooter);
+        foreach (var v in Enumerable.Reverse(views))
+            _nav.Controls.Add(MakeNavButton(v));
+        _nav.Controls.Add(logo);
+    }
+
+    Button MakeNavButton(View v)
+    {
+        var b = new Button
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+            FlatStyle = FlatStyle.Flat,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(8, 0, 0, 0),
+            BackColor = NavBg,
+            Cursor = Cursors.Hand,
+            Tag = v,
+        };
+        b.FlatAppearance.BorderSize = 0;
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(228, 231, 237);
+        b.Click += (_, _) => ShowView(v);
+        _navButtons[v] = b;
+        return b;
+    }
+
+    Control BuildMain()
+    {
+        var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24, 18, 24, 18), BackColor = Bg };
+
+        // header
+        var header = new Panel { Dock = DockStyle.Top, Height = 64 };
+        _title.Font = new Font("Segoe UI Semibold", 17f);
+        _title.AutoSize = true;
+        _title.Location = new Point(0, 0);
+        _sub.AutoSize = true;
+        _sub.ForeColor = Muted;
+        _sub.Location = new Point(2, 38);
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            WrapContents = false,
+            Padding = new Padding(0, 6, 0, 0),
+        };
+        StyleButton(_btnUpdateAll, primary: true);
+        StyleButton(_btnCheck, primary: false);
+        StyleButton(_btnLang, primary: false);
+        _btnLang.Width = 48;
+        _btnUpdateAll.Click += async (_, _) => await UpdateItems(_state.Actionable.ToList());
+        _btnCheck.Click += async (_, _) => await _tray.RunCheck();
+        _btnLang.Click += (_, _) => SetLanguage(Loc.Lang == "ru" ? "ro" : "ru");
+        buttons.Controls.Add(_btnUpdateAll);
+        buttons.Controls.Add(_btnCheck);
+        buttons.Controls.Add(_btnLang);
+        header.Controls.Add(buttons);
+        header.Controls.Add(_title);
+        header.Controls.Add(_sub);
+
+        // search
+        _toolbar.Dock = DockStyle.Top;
+        _toolbar.Height = 40;
+        _search.Width = 320;
+        _search.Location = new Point(0, 6);
+        _search.TextChanged += (_, _) => RefreshList();
+        _toolbar.Controls.Add(_search);
+
+        // banner: progress / errors / new DSU version
+        _banner.Dock = DockStyle.Top;
+        _banner.Height = 40;
+        _banner.Padding = new Padding(12, 0, 8, 0);
+        _banner.Visible = false;
+        _bannerText.Dock = DockStyle.Fill;
+        _bannerText.TextAlign = ContentAlignment.MiddleLeft;
+        StyleButton(_bannerButton, primary: true);
+        _bannerButton.Dock = DockStyle.Right;
+        _bannerButton.Click += async (_, _) => await ApplySelfUpdate();
+        _banner.Controls.Add(_bannerText);
+        _banner.Controls.Add(_bannerButton);
+
+        // list
+        _list.Dock = DockStyle.Fill;
+        _list.View = System.Windows.Forms.View.Details;
+        _list.FullRowSelect = true;
+        _list.MultiSelect = true;
+        _list.HideSelection = false;
+        _list.BorderStyle = BorderStyle.FixedSingle;
+        _list.ContextMenuStrip = _menu;
+        _list.DoubleClick += async (_, _) => { if (_view == View.Updates) await UpdateItems(SelectedItems()); };
+        _list.ColumnClick += (_, e) => SortBy(e.Column);
+        _menu.Opening += (_, e) => BuildContextMenu(e);
+
+        _settings.Dock = DockStyle.Fill;
+        _settings.Visible = false;
+
+        var spacer = new Panel { Dock = DockStyle.Top, Height = 8 };
+
+        // Dock: last added is placed first.
+        main.Controls.Add(_list);
+        main.Controls.Add(_settings);
+        main.Controls.Add(spacer);
+        main.Controls.Add(_banner);
+        main.Controls.Add(_toolbar);
+        main.Controls.Add(header);
+        return main;
+    }
+
+    static void StyleButton(Button b, bool primary)
+    {
+        b.FlatStyle = FlatStyle.Flat;
+        b.AutoSize = true;
+        b.MinimumSize = new Size(0, 34);
+        b.Padding = new Padding(10, 0, 10, 0);
+        b.Margin = new Padding(8, 0, 0, 0);
+        b.Cursor = Cursors.Hand;
+        if (primary)
+        {
+            b.BackColor = Accent;
+            b.ForeColor = Color.White;
+            b.FlatAppearance.BorderSize = 0;
+            b.Font = new Font("Segoe UI Semibold", 9.75f);
+        }
+        else
+        {
+            b.BackColor = Color.White;
+            b.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+        }
+    }
+
+    // ---- texts & views --------------------------------------------------------------------
+
+    void ApplyTexts()
+    {
+        Text = Loc.T("app_title");
+        _btnCheck.Text = Loc.T("btn_check");
+        _btnUpdateAll.Text = Loc.T("btn_update_all");
+        _btnLang.Text = Loc.Lang == "ru" ? "RO" : "RU";
+        _search.PlaceholderText = Loc.T("search");
+        _bannerButton.Text = Loc.T("btn_self_update");
+        BuildSettings();
+        RefreshAll();
+    }
+
+    void SetLanguage(string lang)
+    {
+        Loc.Lang = lang;
+        _state.Settings.Language = lang;
+        _state.Settings.Save();
+        ApplyTexts();
+        ShowView(_view);
+        _tray.LanguageChanged();
+    }
+
+    void ShowView(View v)
+    {
+        _view = v;
+        foreach (var (k, b) in _navButtons)
+        {
+            b.BackColor = k == v ? NavSel : NavBg;
+            b.Font = new Font(k == v ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
+        }
+        bool settings = v == View.Settings;
+        _settings.Visible = settings;
+        _list.Visible = !settings;
+        _toolbar.Visible = !settings && v != View.Log;
+        _btnUpdateAll.Visible = v == View.Updates;
+
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        _list.Columns.Clear();
+        _list.ListViewItemSorter = null;
+        _sortColumn = -1;
+        switch (v)
+        {
+            case View.Updates:
+            case View.Ignored:
+                AddCols(("col_name", 340), ("col_installed", 120), ("col_available", 120), ("col_source", 90), ("col_status", 330));
+                break;
+            case View.All:
+            case View.Unknown:
+                AddCols(("col_name", 380), ("col_installed", 140), ("col_scope", 150), ("col_publisher", 300));
+                break;
+            case View.Log:
+                AddCols(("col_time", 130), ("col_name", 220), ("col_method", 80), ("col_what", 470), ("col_result", 100));
+                break;
+        }
+        _list.EndUpdate();
+        RefreshAll();
+    }
+
+    void AddCols(params (string key, int width)[] cols)
+    {
+        foreach (var (key, w) in cols) _list.Columns.Add(Loc.T(key), w);
+    }
+
+    public void RefreshAll()
+    {
+        if (IsDisposed) return;
+        int upd = _state.Items.Count(i => !i.Ignored && i.State != UpdState.SelfUpdating);
+        int unk = _state.Apps.Count(a => !a.Recognized);
+        int ign = _state.Items.Count(i => i.Ignored);
+        SetNav(View.Updates, "nav_updates", upd);
+        SetNav(View.All, "nav_all", _state.Apps.Count);
+        SetNav(View.Unknown, "nav_unknown", unk);
+        SetNav(View.Ignored, "nav_ignored", ign);
+        SetNav(View.Log, "nav_log", null);
+        SetNav(View.Settings, "nav_settings", null);
+
+        _navFooter.Text = _state.NextCheck is { } n ? Loc.F("next_check", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm")) : "";
+
+        _title.Text = _view switch
+        {
+            View.Updates => upd > 0 ? Loc.F("hdr_updates_n", upd) : Loc.T("hdr_no_updates"),
+            View.All => Loc.F("hdr_all", _state.Apps.Count),
+            View.Unknown => Loc.F("hdr_unknown", unk),
+            View.Ignored => Loc.F("hdr_ignored", ign),
+            View.Log => Loc.T("hdr_log"),
+            _ => Loc.T("hdr_settings"),
+        };
+        _sub.Text = _view switch
+        {
+            View.Unknown => Loc.T("sub_unknown"),
+            View.Ignored => Loc.T("sub_ignored"),
+            View.Log => Loc.T("sub_log"),
+            View.Settings => Loc.F("set_version", SelfUpdate.DisplayVersion),
+            _ => _state.Checking ? Loc.T("sub_checking")
+                : _state.Settings.LastCheck is { } t ? Loc.F("sub_checked", t.ToString("dd.MM.yyyy HH:mm"), _state.Apps.Count)
+                : Loc.T("sub_never"),
+        };
+
+        bool busy = _state.Checking || _state.JobRunning;
+        _btnCheck.Enabled = !busy;
+        _btnUpdateAll.Enabled = !busy && _state.Actionable.Any();
+
+        RefreshBanner();
+        RefreshList();
+    }
+
+    void SetNav(View v, string key, int? count)
+    {
+        var b = _navButtons[v];
+        b.Text = count is int c && c > 0 ? $"{Loc.T(key)}   {c}" : Loc.T(key);
+    }
+
+    void RefreshBanner()
+    {
+        string? text = null;
+        Color back = Color.FromArgb(232, 240, 252), fore = Color.FromArgb(14, 60, 120);
+        bool button = false;
+        if (_state.JobRunning)
+            text = Loc.F("job_running", Math.Min(_state.JobDone + 1, _state.JobTotal), _state.JobTotal);
+        else if (_state.LastError != null)
+        {
+            text = _state.LastError;
+            back = Color.FromArgb(253, 232, 232); fore = Red;
+        }
+        else if (_state.NewDsu != null)
+        {
+            text = Loc.F("self_new", _state.NewDsu.Tag);
+            button = true;
+        }
+        _banner.Visible = text != null && _view != View.Settings;
+        _bannerText.Text = text ?? "";
+        _banner.BackColor = back;
+        _bannerText.ForeColor = fore;
+        _bannerButton.Visible = button;
+    }
+
+    void RefreshList()
+    {
+        if (_view == View.Settings) return;
+        var q = _search.Text.Trim();
+        bool Match(string name) => q.Length == 0 || name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+
+        var rows = new List<ListViewItem>();
+        switch (_view)
+        {
+            case View.Updates:
+            case View.Ignored:
+                foreach (var it in _state.Items.Where(i => i.Ignored == (_view == View.Ignored) && Match(i.Name)))
+                {
+                    var status = it.State == UpdState.Available ? "" : Loc.T("st_" + it.State);
+                    if (it.Note.Length > 0 && it.State != UpdState.Waiting) status = it.State == UpdState.Failed ? it.Note : $"{status} — {it.Note}";
+                    if (it.State == UpdState.SelfUpdating) status = Loc.T("x_self_skip");
+                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status }) { Tag = it };
+                    row.ForeColor = it.State switch
+                    {
+                        UpdState.Waiting or UpdState.Queued => Orange,
+                        UpdState.Running => Accent,
+                        UpdState.Failed => Red,
+                        UpdState.Done => Green,
+                        UpdState.SelfUpdating => Gray,
+                        _ => ForeColor,
+                    };
+                    rows.Add(row);
+                }
+                break;
+            case View.All:
+            case View.Unknown:
+                foreach (var a in _state.Apps.Where(a => (_view == View.All || !a.Recognized) && Match(a.Name)))
+                    rows.Add(new ListViewItem(new[] { a.Name, a.Version, Loc.T("scope_" + a.Scope), a.Publisher }) { Tag = a });
+                break;
+            case View.Log:
+                foreach (var j in Journal.Load())
+                {
+                    var row = new ListViewItem(new[]
+                    {
+                        j.Time.ToString("dd.MM.yyyy HH:mm"), j.Name, j.Method,
+                        j.What.Length > 0 ? Loc.F(j.What, j.Arg) : "",
+                        Loc.T(j.Ok ? "res_ok" : "res_fail"),
+                    }) { Tag = j, ForeColor = j.Ok ? ForeColor : Red };
+                    rows.Add(row);
+                }
+                break;
+        }
+
+        // keep selection by key
+        var selected = SelectedKeys();
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        _list.Items.AddRange(rows.ToArray());
+        foreach (ListViewItem r in _list.Items)
+            if (selected.Contains(KeyOf(r.Tag))) r.Selected = true;
+        _list.EndUpdate();
+    }
+
+    static string KeyOf(object? tag) => tag switch
+    {
+        UpdateItem u => u.Id,
+        InstalledApp a => a.Name + "|" + a.Version,
+        _ => "",
+    };
+
+    HashSet<string> SelectedKeys() =>
+        _list.SelectedItems.Cast<ListViewItem>().Select(r => KeyOf(r.Tag)).ToHashSet();
+
+    List<UpdateItem> SelectedItems() =>
+        _list.SelectedItems.Cast<ListViewItem>().Select(r => r.Tag).OfType<UpdateItem>().ToList();
+
+    // ---- sorting --------------------------------------------------------------------------
+
+    int _sortColumn = -1;
+    bool _sortDesc;
+
+    void SortBy(int col)
+    {
+        _sortDesc = col == _sortColumn && !_sortDesc;
+        _sortColumn = col;
+        _list.ListViewItemSorter = new RowComparer(col, _sortDesc);
+        _list.Sort();
+    }
+
+    sealed class RowComparer(int col, bool desc) : System.Collections.IComparer
+    {
+        public int Compare(object? x, object? y)
+        {
+            var a = (x as ListViewItem)?.SubItems[col].Text ?? "";
+            var b = (y as ListViewItem)?.SubItems[col].Text ?? "";
+            int r = string.Compare(a, b, StringComparison.CurrentCultureIgnoreCase);
+            return desc ? -r : r;
+        }
+    }
+
+    // ---- actions --------------------------------------------------------------------------
+
+    async Task UpdateItems(List<UpdateItem> items)
+    {
+        items = items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed).ToList();
+        if (items.Count == 0) return;
+        await _state.StartUpdatesAsync(items, AskClose);
+    }
+
+    bool? AskClose(List<string> apps)
+    {
+        var r = MessageBox.Show(this, Loc.F("ask_close", string.Join("\n", apps.Select(a => "• " + a))),
+            Loc.T("ask_close_title"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        return r switch { DialogResult.Yes => true, DialogResult.No => false, _ => null };
+    }
+
+    void BuildContextMenu(System.ComponentModel.CancelEventArgs e)
+    {
+        _menu.Items.Clear();
+        var sel = _list.SelectedItems.Cast<ListViewItem>().ToList();
+        if (sel.Count == 0) { e.Cancel = true; return; }
+
+        if (sel[0].Tag is UpdateItem first)
+        {
+            var items = SelectedItems();
+            bool busy = _state.JobRunning || _state.Checking;
+            if (!first.Ignored && first.State != UpdState.SelfUpdating)
+                _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
+            _menu.Items.Add(Loc.T(first.Ignored ? "menu_unignore" : "menu_ignore"), null,
+                (_, _) => { foreach (var i in items) _state.SetIgnored(i, !first.Ignored); });
+            bool self = first.State == UpdState.SelfUpdating;
+            _menu.Items.Add(Loc.T(self ? "menu_self_off" : "menu_self_on"), null,
+                (_, _) => { foreach (var i in items) _state.SetSelfUpdating(i, !self); });
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(Loc.T("menu_copy_id"), null, (_, _) => Clipboard.SetText(string.Join("\n", items.Select(i => i.Id))));
+        }
+        else if (sel[0].Tag is InstalledApp app)
+        {
+            if (!string.IsNullOrEmpty(app.InstallLocation) && Directory.Exists(app.InstallLocation))
+                _menu.Items.Add(Loc.T("menu_open_folder"), null, (_, _) =>
+                {
+                    try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{app.InstallLocation}\"")); } catch { }
+                });
+            else e.Cancel = true;
+        }
+        else e.Cancel = true;
+    }
+
+    async Task ApplySelfUpdate()
+    {
+        if (_state.NewDsu == null) return;
+        _bannerButton.Enabled = false;
+        try
+        {
+            if (await SelfUpdate.ApplyAsync(_state.NewDsu))
+                _tray.ExitApp();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.F("self_fail", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally { _bannerButton.Enabled = true; }
+    }
+
+    // ---- settings -------------------------------------------------------------------------
+
+    void BuildSettings()
+    {
+        var parent = _settings.Parent;
+        bool visible = _settings.Visible;
+        var s = _state.Settings;
+
+        var p = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true,
+            Padding = new Padding(4, 8, 4, 8),
+            Visible = visible,
+        };
+
+        Label Caption(string key) => new() { Text = Loc.T(key), AutoSize = true, Margin = new Padding(0, 14, 0, 4), Font = new Font("Segoe UI Semibold", 9.75f) };
+
+        // language
+        p.Controls.Add(Caption("set_lang"));
+        var lang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+        lang.Items.AddRange(new object[] { "Русский", "Română" });
+        lang.SelectedIndex = Loc.Lang == "ro" ? 1 : 0;
+        lang.SelectedIndexChanged += (_, _) =>
+        {
+            var l = lang.SelectedIndex == 1 ? "ro" : "ru";
+            if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
+        };
+        p.Controls.Add(lang);
+
+        // interval
+        p.Controls.Add(Caption("set_interval"));
+        var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = 80 };
+        interval.ValueChanged += (_, _) => { s.CheckIntervalHours = (int)interval.Value; s.Save(); _tray.Reschedule(); };
+        p.Controls.Add(interval);
+
+        CheckBox Check(string key, bool value, Action<bool> set)
+        {
+            var c = new CheckBox { Text = Loc.T(key), Checked = value, AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+            c.CheckedChanged += (_, _) => { set(c.Checked); s.Save(); };
+            return c;
+        }
+        p.Controls.Add(Check("set_autostart", s.AutoStart, v => { s.AutoStart = v; Settings.ApplyAutoStart(v); }));
+        p.Controls.Add(Check("set_notify", s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
+        p.Controls.Add(Check("set_selfupd", s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
+
+        var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+        var selfBtn = new Button { Text = Loc.T("btn_self_check") };
+        StyleButton(selfBtn, primary: false);
+        selfBtn.Margin = new Padding(0);
+        var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(10, 9, 0, 0) };
+        selfBtn.Click += async (_, _) =>
+        {
+            selfBtn.Enabled = false;
+            bool found = await _state.CheckSelfAsync();
+            selfLbl.Text = found ? Loc.F("self_new", _state.NewDsu!.Tag) : Loc.T("self_latest");
+            selfBtn.Enabled = true;
+            if (found) await ApplySelfUpdateAsk();
+        };
+        selfRow.Controls.Add(selfBtn);
+        selfRow.Controls.Add(selfLbl);
+        p.Controls.Add(selfRow);
+
+        // portable folders
+        p.Controls.Add(Caption("set_portable"));
+        var folders = new ListBox { Width = 520, Height = 110 };
+        folders.Items.AddRange(s.PortableFolders.Cast<object>().ToArray());
+        p.Controls.Add(folders);
+        var fRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        var add = new Button { Text = Loc.T("btn_add") };
+        var rem = new Button { Text = Loc.T("btn_remove") };
+        StyleButton(add, false); StyleButton(rem, false);
+        add.Margin = new Padding(0);
+        add.Click += (_, _) =>
+        {
+            using var dlg = new FolderBrowserDialog { UseDescriptionForTitle = true, Description = Loc.T("set_portable") };
+            if (dlg.ShowDialog(this) == DialogResult.OK && !s.PortableFolders.Contains(dlg.SelectedPath, StringComparer.OrdinalIgnoreCase))
+            {
+                s.PortableFolders.Add(dlg.SelectedPath);
+                folders.Items.Add(dlg.SelectedPath);
+                s.Save();
+            }
+        };
+        rem.Click += (_, _) =>
+        {
+            if (folders.SelectedItem is string f)
+            {
+                s.PortableFolders.Remove(f);
+                folders.Items.Remove(f);
+                s.Save();
+            }
+        };
+        fRow.Controls.Add(add);
+        fRow.Controls.Add(rem);
+        p.Controls.Add(fRow);
+
+        p.Controls.Add(new Label { Text = Loc.F("set_data", Settings.DataDir), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
+        p.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 0, 0) });
+
+        if (parent != null)
+        {
+            int idx = parent.Controls.GetChildIndex(_settings);
+            parent.Controls.Remove(_settings);
+            _settings.Dispose();
+            p.Dock = DockStyle.Fill;
+            parent.Controls.Add(p);
+            parent.Controls.SetChildIndex(p, idx);
+        }
+        _settings = p;
+    }
+
+    async Task ApplySelfUpdateAsk()
+    {
+        if (_state.NewDsu == null) return;
+        var r = MessageBox.Show(this, Loc.F("self_new", _state.NewDsu.Tag), Loc.T("app_title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+        if (r == DialogResult.OK) await ApplySelfUpdate();
+    }
+}
+
+/// <summary>ListView without flicker.</summary>
+public sealed class BufferedListView : ListView
+{
+    public BufferedListView() { DoubleBuffered = true; }
+}

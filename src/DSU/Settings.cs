@@ -1,0 +1,79 @@
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace DSU;
+
+public sealed class Settings
+{
+    public string Language { get; set; } = "ru";
+    public int CheckIntervalHours { get; set; } = 6;
+    public bool AutoStart { get; set; }
+    public bool NotifyOnUpdates { get; set; } = true;
+    public bool CheckSelfUpdate { get; set; } = true;
+    public List<string> PortableFolders { get; set; } = new();
+    /// <summary>winget ids (or names for apps without id) the user chose to ignore.</summary>
+    public List<string> Ignored { get; set; } = new();
+    /// <summary>Extra ids the user marked as "updates itself".</summary>
+    public List<string> SelfUpdatingExtra { get; set; } = new();
+    /// <summary>Built-in "updates itself" ids the user un-marked.</summary>
+    public List<string> SelfUpdatingRemoved { get; set; } = new();
+    public DateTime? LastCheck { get; set; }
+    public DateTime? LastSelfCheck { get; set; }
+
+    // Portable first: settings live next to DSU.exe in "DSU-data".
+    // If that folder is not writable (e.g. Program Files), fall back to %LOCALAPPDATA%\DSU.
+    public static string DataDir { get; } = ResolveDataDir();
+
+    static string ResolveDataDir()
+    {
+        var local = Path.Combine(AppContext.BaseDirectory, "DSU-data");
+        try
+        {
+            Directory.CreateDirectory(local);
+            var probe = Path.Combine(local, ".write-test");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return local;
+        }
+        catch
+        {
+            var app = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DSU");
+            Directory.CreateDirectory(app);
+            return app;
+        }
+    }
+
+    static string FilePath => Path.Combine(DataDir, "settings.json");
+    static readonly JsonSerializerOptions Opt = new() { WriteIndented = true };
+
+    public static Settings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+        }
+        catch { }
+        return new Settings();
+    }
+
+    public void Save()
+    {
+        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Opt)); } catch { }
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "DIMEX Software Updater";
+
+    public static void ApplyAutoStart(bool on)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (k == null) return;
+            if (on) k.SetValue(RunName, $"\"{Environment.ProcessPath}\" --minimized");
+            else k.DeleteValue(RunName, throwOnMissingValue: false);
+        }
+        catch { }
+    }
+}

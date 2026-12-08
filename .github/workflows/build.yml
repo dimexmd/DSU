@@ -1,0 +1,61 @@
+name: Build
+
+# Push to main → test build (artifact "DSU-test-N" with DSU.exe and DSU-full.exe).
+# Tag vX.Y.Z → the same two files are published as a GitHub release (DSU updates itself from it).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build label
+        id: label
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $b = "release" } else { $b = "test-${{ github.run_number }}" }
+          "build=$b" >> $env:GITHUB_OUTPUT
+
+      - name: Publish DSU.exe (needs .NET 10 Desktop Runtime)
+        run: >
+          dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -p:DsuVariant=lite -p:DsuBuild=${{ steps.label.outputs.build }}
+          -o out/lite
+
+      - name: Publish DSU-full.exe (runs without .NET)
+        run: >
+          dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DsuVariant=full -p:DsuBuild=${{ steps.label.outputs.build }}
+          -o out/full
+
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item out/lite/DSU.exe dist/DSU.exe
+          Copy-Item out/full/DSU.exe dist/DSU-full.exe
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DSU-${{ steps.label.outputs.build }}
+          path: dist/*
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

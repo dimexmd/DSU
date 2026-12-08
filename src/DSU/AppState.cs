@@ -1,0 +1,378 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace DSU;
+
+/// <summary>All app data and the two long operations: checking and installing.</summary>
+public sealed class AppState
+{
+    static readonly StringComparer Cmp = StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>Programs that update themselves: winget is not used for them.</summary>
+    static readonly string[] BuiltInSelfUpdating =
+    {
+        "Anthropic.Claude", "Google.Chrome", "Microsoft.Edge", "Microsoft.EdgeWebView2Runtime",
+        "Mozilla.Firefox", "Discord.Discord", "Spotify.Spotify", "Microsoft.Teams", "Opera.Opera",
+        "Brave.Brave", "Telegram.TelegramDesktop", "Valve.Steam", "Microsoft.OneDrive",
+    };
+
+    public Settings Settings { get; } = Settings.Load();
+    public List<InstalledApp> Apps { get; private set; } = new();
+    public List<UpdateItem> Items { get; private set; } = new();
+    public bool Checking { get; private set; }
+    public string? LastError { get; private set; }
+    public SelfUpdate.Release? NewDsu { get; private set; }
+    public DateTime? NextCheck { get; set; }
+
+    public bool JobRunning => _jobItems != null;
+    public int JobDone => _jobDone;
+    public int JobTotal => _jobItems?.Count ?? 0;
+
+    public event Action? Changed;
+    public event Action<List<UpdateItem>>? NewUpdatesFound;
+
+    readonly HashSet<string> _notified = new(Cmp);
+
+    void Raise() => Changed?.Invoke();
+
+    public IEnumerable<UpdateItem> Actionable =>
+        Items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed);
+
+    // ---- self-updating / ignore ---------------------------------------------------------
+
+    public bool IsSelfUpdating(string id) =>
+        Settings.SelfUpdatingExtra.Contains(id, Cmp) ||
+        (BuiltInSelfUpdating.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase)) &&
+         !Settings.SelfUpdatingRemoved.Contains(id, Cmp));
+
+    public void SetSelfUpdating(UpdateItem it, bool on)
+    {
+        Settings.SelfUpdatingExtra.RemoveAll(x => Cmp.Equals(x, it.Id));
+        Settings.SelfUpdatingRemoved.RemoveAll(x => Cmp.Equals(x, it.Id));
+        bool builtIn = BuiltInSelfUpdating.Any(p => it.Id.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        if (on && !builtIn) Settings.SelfUpdatingExtra.Add(it.Id);
+        if (!on && builtIn) Settings.SelfUpdatingRemoved.Add(it.Id);
+        Settings.Save();
+        if (it.State is UpdState.Available or UpdState.SelfUpdating or UpdState.Failed)
+            it.State = on ? UpdState.SelfUpdating : UpdState.Available;
+        Raise();
+    }
+
+    public void SetIgnored(UpdateItem it, bool on)
+    {
+        Settings.Ignored.RemoveAll(x => Cmp.Equals(x, it.Id));
+        if (on) Settings.Ignored.Add(it.Id);
+        Settings.Save();
+        it.Ignored = on;
+        Raise();
+    }
+
+    // ---- check ----------------------------------------------------------------------------
+
+    public async Task CheckAsync(bool notify)
+    {
+        if (Checking || JobRunning) return;
+        Checking = true;
+        LastError = null;
+        Raise();
+        try
+        {
+            var folders = Settings.PortableFolders.ToList();
+            var apps = await Task.Run(() => Scanner.Scan(folders));
+
+            if (Winget.FindExe() == null)
+            {
+                Apps = apps;
+                LastError = Loc.T("err_no_winget");
+                return;
+            }
+
+            // winget calls one after another: it does not like parallel runs.
+            var ct = CancellationToken.None;
+            var ids = await Winget.GetExportIdsAsync(ct);
+            var ups = await Winget.GetUpgradesAsync(ct);
+            var list = await Winget.GetListAsync(ct);
+
+            // Long ids are cut with "…" in the table: restore them from the export.
+            foreach (var u in ups.Where(u => u.Id.EndsWith('…')))
+            {
+                var pre = u.Id.TrimEnd('…');
+                var match = ids.Where(i => i.StartsWith(pre, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (match.Count == 1) u.Id = match[0];
+            }
+
+            // Which installed programs winget knows (has a source for).
+            var known = list.Where(e => e.Source.Length > 0).Select(e => e.Name).ToList();
+            await Task.Run(() =>
+            {
+                foreach (var a in apps)
+                    a.Recognized = a.Scope == InstallScope.Store ||
+                                   (a.Scope != InstallScope.Portable && known.Any(k => Scanner.SameApp(k, a.Name)));
+            });
+
+            var prev = Items.GroupBy(i => i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
+            var items = new List<UpdateItem>();
+            foreach (var u in ups)
+            {
+                var it = new UpdateItem
+                {
+                    Name = u.Name.TrimEnd('…'),
+                    Id = u.Id,
+                    Current = u.Version,
+                    Available = u.Available,
+                    Source = u.Source.Length > 0 ? u.Source : "winget",
+                    State = IsSelfUpdating(u.Id) ? UpdState.SelfUpdating : UpdState.Available,
+                    Ignored = Settings.Ignored.Contains(u.Id, Cmp),
+                };
+                // keep the last error visible until the next successful update
+                if (it.State == UpdState.Available && prev.TryGetValue(u.Id, out var p) &&
+                    p.State == UpdState.Failed && p.Available == u.Available)
+                {
+                    it.State = UpdState.Failed;
+                    it.Note = p.Note;
+                }
+                items.Add(it);
+            }
+
+            Apps = apps;
+            Items = items
+                .OrderBy(i => i.State == UpdState.SelfUpdating)
+                .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            Settings.LastCheck = DateTime.Now;
+
+            var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
+            if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
+
+            if (Settings.CheckSelfUpdate && (Settings.LastSelfCheck == null || DateTime.Now - Settings.LastSelfCheck > TimeSpan.FromHours(20)))
+                await CheckSelfAsync();
+
+            Settings.Save();
+        }
+        catch (Exception ex)
+        {
+            LastError = Loc.F("err_check", ex.Message);
+        }
+        finally
+        {
+            Checking = false;
+            Raise();
+        }
+    }
+
+    public async Task<bool> CheckSelfAsync()
+    {
+        try
+        {
+            NewDsu = await SelfUpdate.CheckAsync();
+            Settings.LastSelfCheck = DateTime.Now;
+            Settings.Save();
+        }
+        catch { }
+        Raise();
+        return NewDsu != null;
+    }
+
+    // ---- install --------------------------------------------------------------------------
+
+    List<UpdateItem>? _jobItems;
+    int _jobDone;
+    Process? _worker;
+    string? _jobFile, _progressFile;
+    long _progressPos;
+    readonly StringBuilder _partial = new();
+    System.Windows.Forms.Timer? _poll;
+
+    /// <param name="askClose">Shows running programs; returns true = close them, false = keep, null = cancel.</param>
+    public async Task StartUpdatesAsync(List<UpdateItem> requested, Func<List<string>, bool?> askClose)
+    {
+        if (JobRunning || Checking) return;
+        var items = requested
+            .Where(i => i.State is UpdState.Available or UpdState.Failed && !i.Id.EndsWith('…'))
+            .ToList();
+        if (items.Count == 0) return;
+
+        var running = await Task.Run(() => FindRunning(items));
+        if (running.Count > 0)
+        {
+            var answer = askClose(running.Select(r => r.app).Distinct().ToList());
+            if (answer == null) return;
+            if (answer == true) await Task.Run(() => CloseAll(running.Select(r => r.proc)));
+        }
+
+        foreach (var i in items) { i.State = UpdState.Queued; i.Note = ""; }
+        _jobItems = items;
+        _jobDone = 0;
+        Raise();
+
+        var job = new Job { Items = items.Select(i => new JobItem { Id = i.Id, Name = i.Name, Source = i.Source }).ToList() };
+
+        if (Updater.IsAdmin())
+        {
+            // Already elevated: install in-process, events come back to the UI thread.
+            var sc = SynchronizationContext.Current;
+            _ = Task.Run(() => Updater.RunAsync(job.Items, e =>
+            {
+                if (sc != null) sc.Post(_ => OnEvent(e), null); else OnEvent(e);
+            }));
+            return;
+        }
+
+        var dir = Path.Combine(Settings.DataDir, "jobs");
+        Directory.CreateDirectory(dir);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        _jobFile = Path.Combine(dir, $"job-{stamp}.json");
+        _progressFile = Path.Combine(dir, $"progress-{stamp}.jsonl");
+        File.WriteAllText(_progressFile, "");
+        _progressPos = 0;
+        _partial.Clear();
+        job.ProgressFile = _progressFile;
+
+        _worker = Worker.StartElevated(job, _jobFile);
+        if (_worker == null)
+        {
+            foreach (var i in items) Finish(i, UpdState.Failed, "x_uac", "");
+            EndJob();
+            return;
+        }
+
+        // Read progress once a second, only while an update batch is running.
+        _poll = new System.Windows.Forms.Timer { Interval = 1000 };
+        _poll.Tick += (_, _) => PollProgress();
+        _poll.Start();
+    }
+
+    void PollProgress()
+    {
+        if (_progressFile == null) return;
+        try
+        {
+            using var fs = new FileStream(_progressFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (fs.Length > _progressPos)
+            {
+                fs.Seek(_progressPos, SeekOrigin.Begin);
+                var buf = new byte[fs.Length - _progressPos];
+                int n = fs.Read(buf, 0, buf.Length);
+                _progressPos += n;
+                _partial.Append(Encoding.UTF8.GetString(buf, 0, n));
+                var text = _partial.ToString();
+                int last = text.LastIndexOf('\n');
+                if (last >= 0)
+                {
+                    _partial.Clear().Append(text[(last + 1)..]);
+                    foreach (var line in text[..last].Split('\n'))
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try { if (JsonSerializer.Deserialize<JobEvent>(line) is { } e) OnEvent(e); } catch { }
+                        if (!JobRunning) return;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        if (JobRunning && _worker != null && _worker.HasExited)
+        {
+            // Worker died without saying "done".
+            foreach (var i in _jobItems!.Where(i => i.State is UpdState.Queued or UpdState.Running or UpdState.Waiting).ToList())
+                Finish(i, UpdState.Failed, "x_worker", "");
+            EndJob();
+        }
+    }
+
+    void OnEvent(JobEvent e)
+    {
+        if (_jobItems == null) return;
+        if (e.JobDone) { EndJob(); return; }
+        var it = _jobItems.FirstOrDefault(i => Cmp.Equals(i.Id, e.Id));
+        if (it == null) return;
+        if (e.State is UpdState.Done or UpdState.Failed)
+            Finish(it, e.State, e.What, e.Arg);
+        else
+        {
+            it.State = e.State;
+            it.Note = e.What.Length > 0 ? Loc.F(e.What, e.Arg) : "";
+            Raise();
+        }
+    }
+
+    void Finish(UpdateItem it, UpdState state, string what, string arg)
+    {
+        it.State = state;
+        it.Note = what.Length > 0 ? Loc.F(what, arg) : "";
+        _jobDone++;
+        Journal.Add(new JournalEntry
+        {
+            Time = DateTime.Now,
+            Name = it.Name,
+            Method = "winget",
+            What = what,
+            Arg = arg,
+            Ok = state == UpdState.Done,
+        });
+        Raise();
+    }
+
+    void EndJob()
+    {
+        _poll?.Stop();
+        _poll?.Dispose();
+        _poll = null;
+        _worker?.Dispose();
+        _worker = null;
+        try { if (_jobFile != null) File.Delete(_jobFile); } catch { }
+        try { if (_progressFile != null) File.Delete(_progressFile); } catch { }
+        _jobFile = _progressFile = null;
+        _jobItems = null;
+        Raise();
+        // Refresh versions after installing; finished items drop off the list.
+        _ = CheckAsync(notify: false);
+    }
+
+    // ---- running programs -----------------------------------------------------------------
+
+    List<(string app, Process proc)> FindRunning(List<UpdateItem> items)
+    {
+        var res = new List<(string, Process)>();
+        var self = Path.GetDirectoryName(Environment.ProcessPath) ?? "";
+        var dirs = new List<(string app, string dir)>();
+        foreach (var it in items)
+        {
+            var a = Apps.FirstOrDefault(x => !string.IsNullOrEmpty(x.InstallLocation) && Scanner.SameApp(x.Name, it.Name));
+            var d = a?.InstallLocation?.TrimEnd('\\');
+            if (string.IsNullOrEmpty(d) || d.Length < 4 || !Directory.Exists(d)) continue;
+            if (self.StartsWith(d, StringComparison.OrdinalIgnoreCase)) continue;
+            dirs.Add((it.Name, d + "\\"));
+        }
+        if (dirs.Count == 0) return res;
+
+        foreach (var p in Process.GetProcesses())
+        {
+            string? path = null;
+            try { path = p.MainModule?.FileName; } catch { }
+            if (path == null) { p.Dispose(); continue; }
+            var hit = dirs.FirstOrDefault(d => path.StartsWith(d.dir, StringComparison.OrdinalIgnoreCase));
+            if (hit.app != null) res.Add((hit.app, p)); else p.Dispose();
+        }
+        return res;
+    }
+
+    static void CloseAll(IEnumerable<Process> procs)
+    {
+        var list = procs.ToList();
+        foreach (var p in list) { try { p.CloseMainWindow(); } catch { } }
+        var until = DateTime.Now.AddSeconds(8);
+        foreach (var p in list)
+        {
+            try
+            {
+                var left = until - DateTime.Now;
+                if (!p.WaitForExit(left > TimeSpan.Zero ? (int)left.TotalMilliseconds : 0))
+                    p.Kill();
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+    }
+}

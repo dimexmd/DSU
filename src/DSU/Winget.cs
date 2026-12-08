@@ -1,0 +1,205 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace DSU;
+
+public static class Winget
+{
+    static string? _path;
+
+    /// <summary>winget.exe location: PATH or the WindowsApps alias.</summary>
+    public static string? FindExe()
+    {
+        if (_path != null && File.Exists(_path)) return _path;
+        var alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WindowsApps", "winget.exe");
+        if (File.Exists(alias)) return _path = alias;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        {
+            try
+            {
+                var p = Path.Combine(dir.Trim(), "winget.exe");
+                if (File.Exists(p)) return _path = p;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    public static async Task<(int code, string output)> RunAsync(string args, TimeSpan timeout, CancellationToken ct = default)
+    {
+        var exe = FindExe() ?? throw new FileNotFoundException("winget");
+        var psi = new ProcessStartInfo(exe, args)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        using var p = new Process { StartInfo = psi };
+        var sb = new StringBuilder();
+        p.OutputDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+        p.Start();
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            await p.WaitForExitAsync(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            return (TimeoutCode, sb.ToString());
+        }
+        p.WaitForExit(); // flush async readers
+        lock (sb) return (p.ExitCode, sb.ToString());
+    }
+
+    public const int TimeoutCode = -1;
+
+    const string Common = "--accept-source-agreements --disable-interactivity";
+
+    public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct)
+    {
+        var (_, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        return ParseTable(output).Where(e => e.Id.Length > 0 && e.Available.Length > 0).ToList();
+    }
+
+    public static async Task<List<WingetEntry>> GetListAsync(CancellationToken ct)
+    {
+        var (_, output) = await RunAsync($"list {Common}", TimeSpan.FromMinutes(5), ct);
+        return ParseTable(output);
+    }
+
+    /// <summary>Full package ids (the table view cuts long ids with "…").</summary>
+    public static async Task<List<string>> GetExportIdsAsync(CancellationToken ct)
+    {
+        var ids = new List<string>();
+        var file = Path.Combine(Path.GetTempPath(), $"dsu-export-{Environment.ProcessId}.json");
+        try
+        {
+            await RunAsync($"export -o \"{file}\" {Common}", TimeSpan.FromMinutes(5), ct);
+            if (!File.Exists(file)) return ids;
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(file, ct));
+            if (doc.RootElement.TryGetProperty("Sources", out var sources))
+                foreach (var s in sources.EnumerateArray())
+                    if (s.TryGetProperty("Packages", out var pk))
+                        foreach (var p in pk.EnumerateArray())
+                            if (p.TryGetProperty("PackageIdentifier", out var id) && id.GetString() is { Length: > 0 } v)
+                                ids.Add(v);
+        }
+        catch { }
+        finally { try { File.Delete(file); } catch { } }
+        return ids;
+    }
+
+    /// <summary>
+    /// Parses winget's text table. Headers are localized, so columns are found by position:
+    /// Name, Id, Version, [Available], Source.
+    /// </summary>
+    public static List<WingetEntry> ParseTable(string text)
+    {
+        var res = new List<WingetEntry>();
+        var lines = text.Replace("\r\n", "\n").Split('\n')
+            .Select(l => { var i = l.LastIndexOf('\r'); return i >= 0 ? l[(i + 1)..] : l; })
+            .ToList();
+        int dash = lines.FindIndex(l => l.Trim().Length > 10 && l.Trim().All(c => c == '-'));
+        if (dash < 1) return res;
+
+        var header = lines[dash - 1];
+        var cols = Regex.Matches(header, @"\S+").Select(m => m.Index).ToList();
+        if (cols.Count < 4) return res;
+        bool hasAvailable = cols.Count >= 5;
+
+        for (int i = dash + 1; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (string.IsNullOrWhiteSpace(l)) break;          // end of the first table
+            if (l.Length <= cols[1]) continue;                // footer line
+            string Col(int c)
+            {
+                if (c >= cols.Count) return "";
+                int s = cols[c];
+                if (s >= l.Length) return "";
+                int e = c + 1 < cols.Count ? Math.Min(cols[c + 1], l.Length) : l.Length;
+                return l[s..e].Trim();
+            }
+            var e = new WingetEntry
+            {
+                Name = Col(0),
+                Id = Col(1),
+                Version = Col(2),
+                Available = hasAvailable ? Col(3) : "",
+                Source = hasAvailable ? Col(4) : Col(3),
+            };
+            if (e.Id.Length == 0 || e.Name.Length == 0) continue;
+            res.Add(e);
+        }
+        return res;
+    }
+
+    public static string UpgradeArgs(string id, string source) =>
+        $"upgrade --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} --silent --include-unknown --accept-package-agreements {Common}";
+
+    // ---- error explanation ---------------------------------------------------------------
+
+    public enum Outcome { Ok, Busy, Failed }
+
+    const int E_INSTALL_FAILED = unchecked((int)0x8A150006);
+    const int E_HASH = unchecked((int)0x8A150011);
+    const int E_NO_APPLICABLE = unchecked((int)0x8A15002B);
+    const int E_NO_INSTALLER = unchecked((int)0x8A150010);
+    const int E_IN_USE = unchecked((int)0x8A150101);
+    const int E_FILE_NOT_FOUND = unchecked((int)0x80070002);
+    const int E_MSIX_IN_USE = unchecked((int)0x80073D02);
+    const int E_CANCELLED = 1223;
+
+    static readonly Regex InnerCode = new(
+        @"(?:exit code|код(?:ом)? выхода|cod(?:ul)? de ie[sș]ire)\s*:?\s*(0x[0-9A-Fa-f]+|-?\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    static int? ParseInner(string output)
+    {
+        var m = InnerCode.Match(output);
+        if (!m.Success) return null;
+        var s = m.Groups[1].Value;
+        try
+        {
+            return s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? unchecked((int)Convert.ToUInt32(s[2..], 16))
+                : int.Parse(s);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Turns winget's exit code and output into an outcome and a Loc key.</summary>
+    public static (Outcome outcome, string what, string arg) Explain(int code, string output)
+    {
+        if (code == 0) return (Outcome.Ok, "x_ok", "");
+        if (code == TimeoutCode) return (Outcome.Failed, "x_timeout", "");
+
+        int effective = code;
+        if (code == E_INSTALL_FAILED && ParseInner(output) is int inner) effective = inner;
+
+        return effective switch
+        {
+            1618 => (Outcome.Busy, "x_busy_retry", ""),
+            3010 or 1641 => (Outcome.Ok, "x_reboot", ""),
+            1602 or E_CANCELLED => (Outcome.Failed, "x_cancel", ""),
+            1603 => (Outcome.Failed, "x_fatal", ""),
+            1638 => (Outcome.Failed, "x_other_ver", ""),
+            E_HASH => (Outcome.Failed, "x_hash", ""),
+            E_NO_APPLICABLE or E_NO_INSTALLER => (Outcome.Failed, "x_noapplicable", ""),
+            E_IN_USE or E_MSIX_IN_USE => (Outcome.Failed, "x_inuse", ""),
+            E_FILE_NOT_FOUND => (Outcome.Failed, "x_notfound", ""),
+            _ => (Outcome.Failed, "x_unknown", $"0x{effective:X8}"),
+        };
+    }
+}

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DSU</AssemblyName>
+    <RootNamespace>DSU</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>DIMEX Software Updater</Product>
+    <AssemblyTitle>DIMEX Software Updater</AssemblyTitle>
+    <Company>DIMEX</Company>
+    <Copyright>DIMEX</Copyright>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DsuVariant Condition="'$(DsuVariant)' == ''">lite</DsuVariant>
+    <DsuBuild Condition="'$(DsuBuild)' == ''">local</DsuBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="DsuVariant" Value="$(DsuVariant)" />
+    <AssemblyMetadata Include="DsuBuild" Value="$(DsuBuild)" />
+  </ItemGroup>
+
+</Project>

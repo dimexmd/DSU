@@ -1,0 +1,61 @@
+namespace DSU;
+
+public enum InstallScope { Machine, User, Store, Portable }
+
+public sealed class InstalledApp
+{
+    public string Name { get; init; } = "";
+    public string Version { get; init; } = "";
+    public string Publisher { get; init; } = "";
+    public InstallScope Scope { get; init; }
+    public string? InstallLocation { get; init; }
+    /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
+    public bool Recognized { get; set; }
+}
+
+public sealed class WingetEntry
+{
+    public string Name { get; init; } = "";
+    public string Id { get; set; } = "";
+    public string Version { get; init; } = "";
+    public string Available { get; init; } = "";
+    public string Source { get; init; } = "";
+}
+
+public enum UpdState { Available, Queued, Waiting, Running, Done, Failed, SelfUpdating }
+
+public sealed class UpdateItem
+{
+    public string Name { get; init; } = "";
+    public string Id { get; init; } = "";
+    public string Current { get; init; } = "";
+    public string Available { get; init; } = "";
+    public string Source { get; init; } = "winget";
+    public UpdState State { get; set; }
+    public string Note { get; set; } = "";
+    public bool Ignored { get; set; }
+}
+
+/// <summary>One progress line written by the update worker.</summary>
+public sealed class JobEvent
+{
+    public string Id { get; set; } = "";
+    public UpdState State { get; set; }
+    /// <summary>Loc key of the explanation, e.g. "x_busy_ok".</summary>
+    public string What { get; set; } = "";
+    public string Arg { get; set; } = "";
+    public bool JobDone { get; set; }
+}
+
+public sealed class Job
+{
+    public List<JobItem> Items { get; set; } = new();
+    public string ProgressFile { get; set; } = "";
+}
+
+public sealed class JobItem
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Source { get; set; } = "winget";
+}
