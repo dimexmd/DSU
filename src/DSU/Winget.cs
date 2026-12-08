@@ -28,7 +28,10 @@ public static class Winget
         return null;
     }
 
-    public static async Task<(int code, string output)> RunAsync(string args, TimeSpan timeout, CancellationToken ct = default)
+    /// <param name="onSegment">Called for every piece of output between \r / \n — winget redraws its
+    /// progress bar with \r, so this is how download progress is seen.</param>
+    public static async Task<(int code, string output)> RunAsync(string args, TimeSpan timeout,
+        CancellationToken ct = default, Action<string>? onSegment = null)
     {
         var exe = FindExe() ?? throw new FileNotFoundException("winget");
         var psi = new ProcessStartInfo(exe, args)
@@ -42,24 +45,59 @@ public static class Winget
         };
         using var p = new Process { StartInfo = psi };
         var sb = new StringBuilder();
-        p.OutputDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
-        p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
         p.Start();
-        p.BeginOutputReadLine();
-        p.BeginErrorReadLine();
+
+        var readOut = Task.Run(async () =>
+        {
+            var buf = new char[2048];
+            var seg = new StringBuilder();
+            int n;
+            while ((n = await p.StandardOutput.ReadAsync(buf, 0, buf.Length)) > 0)
+            {
+                lock (sb) sb.Append(buf, 0, n);
+                if (onSegment == null) continue;
+                for (int i = 0; i < n; i++)
+                {
+                    char c = buf[i];
+                    if (c == '\r' || c == '\n')
+                    {
+                        if (seg.Length > 0) { try { onSegment(seg.ToString()); } catch { } seg.Clear(); }
+                    }
+                    else seg.Append(c);
+                }
+            }
+        });
+        var readErr = Task.Run(async () =>
+        {
+            var e = await p.StandardError.ReadToEndAsync();
+            lock (sb) sb.Append(e);
+        });
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);
+        int code;
         try
         {
             await p.WaitForExitAsync(cts.Token);
+            code = p.ExitCode;
         }
         catch (OperationCanceledException)
         {
             try { p.Kill(entireProcessTree: true); } catch { }
-            return (TimeoutCode, sb.ToString());
+            code = TimeoutCode;
         }
-        p.WaitForExit(); // flush async readers
-        lock (sb) return (p.ExitCode, sb.ToString());
+        try { await Task.WhenAll(readOut, readErr).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        lock (sb) return (code, sb.ToString());
+    }
+
+    public static async Task<string?> GetVersionAsync()
+    {
+        try
+        {
+            var (code, output) = await RunAsync("--version", TimeSpan.FromSeconds(20));
+            return code == 0 ? output.Trim() : null;
+        }
+        catch { return null; }
     }
 
     public const int TimeoutCode = -1;

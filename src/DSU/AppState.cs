@@ -34,6 +34,12 @@ public sealed class AppState
     public int JobTotal => _jobItems?.Count ?? 0;
 
     public event Action? Changed;
+    /// <summary>Download/install progress of the current item (doesn't rebuild the lists).</summary>
+    public event Action? ProgressChanged;
+
+    public UpdateItem? Current { get; private set; }
+    public string CurrentPhase { get; private set; } = "";
+    public int CurrentPercent { get; private set; } = -1;
     public event Action<List<UpdateItem>>? NewUpdatesFound;
 
     readonly HashSet<string> _notified = new(Cmp);
@@ -98,7 +104,9 @@ public sealed class AppState
             // winget calls one after another: it does not like parallel runs.
             var ct = CancellationToken.None;
             var ids = await Winget.GetExportIdsAsync(ct);
-            var ups = await Winget.GetUpgradesAsync(ct);
+            var ups = (await Winget.GetUpgradesAsync(ct))
+                .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
+                .ToList();
             var list = await Winget.GetListAsync(ct);
 
             // Long ids are cut with "…" in the table: restore them from the export.
@@ -229,6 +237,9 @@ public sealed class AppState
         foreach (var i in items) { i.State = UpdState.Queued; i.Note = ""; }
         _jobItems = items;
         _jobDone = 0;
+        Current = null;
+        CurrentPhase = "";
+        CurrentPercent = -1;
         Raise();
 
         var job = new Job { Items = items.Select(i => new JobItem { Id = i.Id, Name = i.Name, Source = i.Source }).ToList() };
@@ -312,6 +323,16 @@ public sealed class AppState
         if (e.JobDone) { EndJob(); return; }
         var it = _jobItems.FirstOrDefault(i => Cmp.Equals(i.Id, e.Id));
         if (it == null) return;
+        if (e.Phase.Length > 0)
+        {
+            Current = it; CurrentPhase = e.Phase; CurrentPercent = e.Percent;
+            ProgressChanged?.Invoke();
+            return;
+        }
+        Current = it;
+        CurrentPhase = e.State == UpdState.Waiting ? "wait" : "";
+        CurrentPercent = -1;
+        ProgressChanged?.Invoke();
         if (e.State is UpdState.Done or UpdState.Failed)
             Finish(it, e.State, e.What, e.Arg);
         else
@@ -350,6 +371,9 @@ public sealed class AppState
         try { if (_progressFile != null) File.Delete(_progressFile); } catch { }
         _jobFile = _progressFile = null;
         _jobItems = null;
+        Current = null;
+        CurrentPhase = "";
+        ProgressChanged?.Invoke();
         Raise();
         // Refresh versions after installing; finished items drop off the list.
         _ = CheckAsync(notify: false);

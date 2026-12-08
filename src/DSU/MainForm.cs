@@ -36,6 +36,13 @@ public sealed class MainForm : Form
     readonly Button _bannerButton = new();
     readonly BufferedListView _list = new();
     readonly ContextMenuStrip _menu = new();
+    readonly Panel _progress = new();
+    readonly PictureBox _progIcon = new();
+    readonly Label _progText = new();
+    readonly ProgressBar _progBar = new();
+    readonly Dictionary<string, Bitmap> _tiles = new();
+    static string? _wingetStatus;
+    Label? _wgLabel;
     ImageList? _images;
     int _imagesVersion = -1;
     Panel _settings = new();
@@ -59,6 +66,13 @@ public sealed class MainForm : Form
 
         ApplyTexts();
         ShowView(View.Updates);
+        _state.ProgressChanged += UpdateProgress;
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _state.ProgressChanged -= UpdateProgress;
+        base.OnFormClosed(e);
     }
 
     public void AllowClose() => _allowClose = true;
@@ -203,9 +217,34 @@ public sealed class MainForm : Form
 
         var spacer = new Panel { Dock = DockStyle.Top, Height = 8 };
 
+        // bottom progress bar (like UniGetUI): current program, phase, percent
+        _progress.Dock = DockStyle.Bottom;
+        _progress.Height = 56;
+        _progress.BackColor = Color.White;
+        _progress.Padding = new Padding(12, 9, 14, 9);
+        _progress.Visible = false;
+        _progIcon.Dock = DockStyle.Left;
+        _progIcon.Width = 38;
+        _progIcon.SizeMode = PictureBoxSizeMode.Zoom;
+        _progIcon.Padding = new Padding(0, 2, 10, 2);
+        var progRight = new Panel { Dock = DockStyle.Fill };
+        _progText.Dock = DockStyle.Top;
+        _progText.Height = 22;
+        _progText.AutoEllipsis = true;
+        _progBar.Dock = DockStyle.Top;
+        _progBar.Height = 10;
+        _progBar.Style = ProgressBarStyle.Continuous;
+        progRight.Controls.Add(_progBar);
+        progRight.Controls.Add(_progText);
+        _progress.Controls.Add(progRight);
+        _progress.Controls.Add(_progIcon);
+        var progGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
+
         // Dock: last added is placed first.
         main.Controls.Add(_list);
         main.Controls.Add(_settings);
+        main.Controls.Add(progGap);
+        main.Controls.Add(_progress);
         main.Controls.Add(spacer);
         main.Controls.Add(_banner);
         main.Controls.Add(_toolbar);
@@ -268,6 +307,7 @@ public sealed class MainForm : Form
             b.Font = new Font(k == v ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
         }
         bool settings = v == View.Settings;
+        if (settings && _wgLabel != null && _wingetStatus != null) _wgLabel.Text = _wingetStatus;
         _settings.Visible = settings;
         _list.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
@@ -342,6 +382,55 @@ public sealed class MainForm : Form
 
         RefreshBanner();
         RefreshList();
+        UpdateProgress();
+    }
+
+    void UpdateProgress()
+    {
+        if (IsDisposed) return;
+        bool on = _state.JobRunning;
+        _progress.Visible = on;
+        if (!on)
+        {
+            _progBar.Style = ProgressBarStyle.Continuous; // stops the marquee animation
+            _progBar.Value = 0;
+            return;
+        }
+        var cur = _state.Current;
+        int idx = Math.Clamp(_state.JobDone + 1, 1, Math.Max(1, _state.JobTotal));
+        string phase = cur == null ? Loc.T("ph_queued") : _state.CurrentPhase switch
+        {
+            "wait" => Loc.T("st_Waiting"),
+            "download" => Loc.T("ph_download") + (_state.CurrentPercent >= 0 ? $" {_state.CurrentPercent}%" : "…"),
+            "install" => Loc.T("ph_install"),
+            _ => Loc.T("st_Running"),
+        };
+        _progText.Text = cur == null
+            ? $"{Loc.F("job_running", idx, _state.JobTotal)} · {phase}"
+            : $"{Loc.F("job_running", idx, _state.JobTotal)} · {cur.Name} — {phase}";
+
+        if (_state.CurrentPhase == "download" && _state.CurrentPercent >= 0)
+        {
+            _progBar.Style = ProgressBarStyle.Continuous;
+            _progBar.Value = _state.CurrentPercent;
+        }
+        else if (_progBar.Style != ProgressBarStyle.Marquee)
+        {
+            _progBar.Style = ProgressBarStyle.Marquee;
+            _progBar.MarqueeAnimationSpeed = 30;
+        }
+
+        Image? img = null;
+        if (cur != null)
+        {
+            if (cur.IconKey != null && _state.IconsByKey.TryGetValue(cur.IconKey, out var b)) img = b;
+            else
+            {
+                if (!_tiles.TryGetValue(cur.Name, out var t)) _tiles[cur.Name] = t = Icons.Tile(cur.Name);
+                img = t;
+            }
+        }
+        if (!ReferenceEquals(_progIcon.Image, img)) _progIcon.Image = img;
     }
 
     void SetNav(View v, string key, int? count)
@@ -355,9 +444,7 @@ public sealed class MainForm : Form
         string? text = null;
         Color back = Color.FromArgb(232, 240, 252), fore = Color.FromArgb(14, 60, 120);
         bool button = false;
-        if (_state.JobRunning)
-            text = Loc.F("job_running", Math.Min(_state.JobDone + 1, _state.JobTotal), _state.JobTotal);
-        else if (_state.LastError != null)
+        if (_state.LastError != null)
         {
             text = _state.LastError;
             back = Color.FromArgb(253, 232, 232); fore = Red;
@@ -578,6 +665,7 @@ public sealed class MainForm : Form
             Visible = visible,
         };
 
+        Label? srcNote = null;
         Label Caption(string key) => new() { Text = Loc.T(key), AutoSize = true, Margin = new Padding(0, 14, 0, 4), Font = new Font("Segoe UI Semibold", 9.75f) };
 
         // language
@@ -624,6 +712,31 @@ public sealed class MainForm : Form
         selfRow.Controls.Add(selfBtn);
         selfRow.Controls.Add(selfLbl);
         p.Controls.Add(selfRow);
+
+        // sources
+        p.Controls.Add(Caption("set_sources"));
+        p.Controls.Add(Check("src_winget", s.SourceWinget, v => { s.SourceWinget = v; srcNote!.Visible = true; }));
+        p.Controls.Add(Check("src_msstore", s.SourceMsStore, v => { s.SourceMsStore = v; srcNote!.Visible = true; }));
+        foreach (var key in new[] { "src_github", "src_scoop", "src_sites" })
+            p.Controls.Add(new CheckBox { Text = Loc.T(key), Enabled = false, AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
+        _wgLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 10, 0, 0), Text = _wingetStatus ?? "winget…" };
+        p.Controls.Add(_wgLabel);
+        srcNote = new Label { AutoSize = true, ForeColor = Orange, Margin = new Padding(0, 4, 0, 0), Text = Loc.T("src_applied"), Visible = false };
+        p.Controls.Add(srcNote);
+        if (_wingetStatus == null)
+            _ = Task.Run(async () =>
+            {
+                // once per session: a single quick "winget --version"
+                var path = Winget.FindExe();
+                var ver = path == null ? null : await Winget.GetVersionAsync();
+                _wingetStatus = path == null ? Loc.T("err_no_winget") : Loc.F("src_winget_ver", ver ?? "?", path);
+                try
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                        BeginInvoke(new Action(() => { if (_wgLabel != null) _wgLabel.Text = _wingetStatus; }));
+                }
+                catch { }
+            });
 
         // portable folders
         p.Controls.Add(Caption("set_portable"));

@@ -10,6 +10,10 @@ public sealed class Settings
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;
     public bool CheckSelfUpdate { get; set; } = true;
+    /// <summary>winget's main catalog.</summary>
+    public bool SourceWinget { get; set; } = true;
+    /// <summary>Microsoft Store apps (also through winget).</summary>
+    public bool SourceMsStore { get; set; } = true;
     public List<string> PortableFolders { get; set; } = new();
     /// <summary>winget ids (or names for apps without id) the user chose to ignore.</summary>
     public List<string> Ignored { get; set; } = new();

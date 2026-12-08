@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 
 namespace DSU;
 
@@ -53,7 +55,8 @@ public static class Updater
                     report(new JobEvent { Id = it.Id, State = UpdState.Running });
 
                 // 2) Install.
-                var (code, output) = await Winget.RunAsync(Winget.UpgradeArgs(it.Id, it.Source), InstallTimeout, ct);
+                var tracker = new ProgressTracker(it.Id, report);
+                var (code, output) = await Winget.RunAsync(Winget.UpgradeArgs(it.Id, it.Source), InstallTimeout, ct, tracker.OnSegment);
                 var (outcome, what, arg) = Winget.Explain(code, output);
 
                 if (outcome == Winget.Outcome.Ok)
@@ -80,5 +83,59 @@ public static class Updater
             }
         }
         report(new JobEvent { JobDone = true });
+    }
+
+    /// <summary>Turns winget's redrawn progress bar into "download N%" / "install" events.</summary>
+    sealed class ProgressTracker(string id, Action<JobEvent> report)
+    {
+        static readonly Regex Bytes = new(
+            @"([\d.,]+)\s*(B|KB|MB|GB|Б|КБ|МБ|ГБ)\s*/\s*([\d.,]+)\s*(B|KB|MB|GB|Б|КБ|МБ|ГБ)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex Pct = new(@"(\d{1,3})\s*%");
+
+        string _phase = "";
+        int _pct = -2;
+        DateTime _last = DateTime.MinValue;
+
+        public void OnSegment(string s)
+        {
+            s = s.Trim();
+            if (s.Length == 0) return;
+            int pct = -1;
+            var m = Bytes.Match(s);
+            if (m.Success)
+            {
+                double a = Num(m.Groups[1].Value) * Unit(m.Groups[2].Value);
+                double b = Num(m.Groups[3].Value) * Unit(m.Groups[4].Value);
+                if (b > 0) pct = (int)Math.Clamp(a * 100 / b, 0, 100);
+            }
+            else if (Pct.Match(s) is { Success: true } pm && s.Any(c => c is '█' or '▒' or '#'))
+                pct = Math.Clamp(int.Parse(pm.Groups[1].Value), 0, 100);
+
+            if (pct >= 0) Send("download", pct);
+            else if (s.Contains("://")) Send("download", 0);
+            else if (_phase == "download" && !s.All(c => c is '-' or '\\' or '|' or '/' or ' '))
+                Send("install", -1);   // first ordinary line after the download: installer started
+        }
+
+        void Send(string phase, int pct)
+        {
+            // at most ~3 events a second, and only when something changed
+            if (phase == _phase && pct == _pct) return;
+            if (phase == _phase && (DateTime.Now - _last).TotalMilliseconds < 300 && pct < 100) return;
+            _phase = phase; _pct = pct; _last = DateTime.Now;
+            report(new JobEvent { Id = id, State = UpdState.Running, Phase = phase, Percent = pct });
+        }
+
+        static double Num(string v) =>
+            double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
+
+        static double Unit(string u) => u.ToUpperInvariant() switch
+        {
+            "KB" or "КБ" => 1024d,
+            "MB" or "МБ" => 1024d * 1024,
+            "GB" or "ГБ" => 1024d * 1024 * 1024,
+            _ => 1d,
+        };
     }
 }

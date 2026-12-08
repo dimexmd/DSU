@@ -129,7 +129,19 @@ public static class Loc
         ["self_latest"] = ("У вас последняя версия", "Aveți ultima versiune"),
         ["self_fail"] = ("Не удалось обновить DSU: {0}", "Nu s-a putut actualiza DSU: {0}"),
 
-        ["job_running"] = ("Обновление: {0} из {1}", "Actualizare: {0} din {1}"),
+        ["job_running"] = ("Обновление {0} из {1}", "Actualizare {0} din {1}"),
+        ["ph_queued"] = ("Подготовка…", "Pregătire…"),
+        ["ph_download"] = ("Скачивание", "Descărcare"),
+        ["ph_install"] = ("Установка…", "Instalare…"),
+
+        ["set_sources"] = ("Источники обновлений", "Surse de actualizări"),
+        ["src_winget"] = ("winget — основной каталог программ", "winget — catalogul principal de programe"),
+        ["src_msstore"] = ("Microsoft Store (через winget)", "Microsoft Store (prin winget)"),
+        ["src_github"] = ("GitHub — релизы open-source программ (в следующей версии)", "GitHub — versiuni ale programelor open-source (în versiunea următoare)"),
+        ["src_scoop"] = ("Scoop — каталог портативных программ (в следующей версии)", "Scoop — catalog de programe portabile (în versiunea următoare)"),
+        ["src_sites"] = ("Сайты производителей (в следующей версии)", "Site-urile producătorilor (în versiunea următoare)"),
+        ["src_winget_ver"] = ("winget {0} · {1}", "winget {0} · {1}"),
+        ["src_applied"] = ("Изменения применятся при следующей проверке", "Modificările se aplică la următoarea verificare"),
         ["x_self_skip"] = ("Обновляется сама, через winget не трогаем", "Se actualizează singur, nu folosim winget"),
     };
 }

@@ -50,6 +50,10 @@ public sealed class JobEvent
     public string What { get; set; } = "";
     public string Arg { get; set; } = "";
     public bool JobDone { get; set; }
+    /// <summary>Progress-only event: "download" or "install". Empty for state changes.</summary>
+    public string Phase { get; set; } = "";
+    /// <summary>Download percent, -1 when unknown.</summary>
+    public int Percent { get; set; } = -1;
 }
 
 public sealed class Job
