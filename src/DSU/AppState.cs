@@ -96,6 +96,56 @@ public sealed class AppState
         Raise();
     }
 
+    // ---- cache ----------------------------------------------------------------------------
+
+    sealed class Cache
+    {
+        public List<InstalledApp> Apps { get; set; } = new();
+        public List<UpdateItem> Items { get; set; } = new();
+    }
+
+    static string CachePath => Path.Combine(Settings.DataDir, "cache.json");
+
+    /// <summary>Results of the last check, so the list is there immediately after start.</summary>
+    public void LoadCache()
+    {
+        try
+        {
+            if (!File.Exists(CachePath)) return;
+            var c = JsonSerializer.Deserialize<Cache>(File.ReadAllText(CachePath));
+            if (c == null) return;
+            Apps = c.Apps;
+            foreach (var i in c.Items)
+            {
+                if (i.State is not (UpdState.SelfUpdating or UpdState.Failed)) i.State = UpdState.Available;
+                i.Ignored = Settings.Ignored.Contains(i.Id, Cmp);
+            }
+            Items = c.Items;
+            foreach (var i in Items.Where(i => i.State == UpdState.Available && !i.Ignored))
+                _notified.Add(i.Id + "|" + i.Available); // already announced before
+            Raise();
+
+            // icons in the background
+            var apps = Apps;
+            _ = Task.Run(() => apps.Select(a => (a.Key, bmp: Icons.Load(a))).Where(x => x.bmp != null)
+                    .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().bmp!))
+                .ContinueWith(t =>
+                {
+                    if (t.Status != TaskStatus.RanToCompletion || !ReferenceEquals(apps, Apps)) return;
+                    IconsByKey = t.Result;
+                    IconsVersion++;
+                    Raise();
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        catch { }
+    }
+
+    void SaveCache()
+    {
+        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items })); }
+        catch { }
+    }
+
     // ---- check ----------------------------------------------------------------------------
 
     public async Task CheckAsync(bool notify)
@@ -200,6 +250,7 @@ public sealed class AppState
                 await CheckSelfAsync();
 
             Settings.Save();
+            SaveCache();
         }
         catch (Exception ex)
         {

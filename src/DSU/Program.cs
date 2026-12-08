@@ -1,9 +1,12 @@
+using System.Diagnostics;
+
 namespace DSU;
 
 static class Program
 {
     const string MutexName = "DIMEX.SoftwareUpdater.Single";
     public const string ShowEventName = "DIMEX.SoftwareUpdater.Show";
+    public const string ExitEventName = "DIMEX.SoftwareUpdater.Exit";
 
     [STAThread]
     static int Main(string[] args)
@@ -19,6 +22,20 @@ static class Program
         bool owned;
         try { owned = mutex.WaitOne(afterUpdate ? 15000 : 0); }
         catch (AbandonedMutexException) { owned = true; }
+
+        if (!owned && OlderCopiesRunning() is { Count: > 0 } older)
+        {
+            // A newer DSU was started: the old one steps aside.
+            try { using var ev = EventWaitHandle.OpenExisting(ExitEventName); ev.Set(); } catch { }
+            try { owned = mutex.WaitOne(6000); } catch (AbandonedMutexException) { owned = true; }
+            if (!owned)
+            {
+                // Versions before 0.4 don't listen for the exit signal.
+                foreach (var p in older) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
+                try { owned = mutex.WaitOne(5000); } catch (AbandonedMutexException) { owned = true; }
+            }
+            foreach (var p in older) p.Dispose();
+        }
 
         if (!owned)
         {
@@ -42,5 +59,31 @@ static class Program
             try { mutex.ReleaseMutex(); } catch { }
         }
         return 0;
+    }
+
+    /// <summary>Other running DIMEX Software Updater copies with a lower version than this one.</summary>
+    static List<Process> OlderCopiesRunning()
+    {
+        var res = new List<Process>();
+        var mine = SelfUpdate.Current;
+        int self = Environment.ProcessId;
+        foreach (var p in Process.GetProcesses())
+        {
+            bool keep = false;
+            try
+            {
+                if (p.Id != self && p.ProcessName.StartsWith("DSU", StringComparison.OrdinalIgnoreCase) &&
+                    p.MainModule?.FileName is { } file)
+                {
+                    var fvi = FileVersionInfo.GetVersionInfo(file);
+                    if (fvi.ProductName == "DIMEX Software Updater" &&
+                        new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart) < new Version(mine.Major, mine.Minor, Math.Max(0, mine.Build)))
+                        keep = true;
+                }
+            }
+            catch { }
+            if (keep) res.Add(p); else p.Dispose();
+        }
+        return res;
     }
 }

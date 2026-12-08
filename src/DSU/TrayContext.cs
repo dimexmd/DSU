@@ -12,6 +12,8 @@ public sealed class TrayContext : ApplicationContext
     readonly System.Windows.Forms.Timer _timer = new();
     readonly EventWaitHandle _showEvent;
     readonly RegisteredWaitHandle _showWait;
+    readonly EventWaitHandle _exitEvent;
+    readonly RegisteredWaitHandle _exitWait;
     readonly Icon _icon, _iconBadge;
     MainForm? _form;
     bool _badge;
@@ -36,6 +38,17 @@ public sealed class TrayContext : ApplicationContext
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent,
             (_, _) => _ui.BeginInvoke(new Action(ShowForm)), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        // A newer DSU asks us to exit.
+        _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
+        _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent,
+            (_, _) => _ui.BeginInvoke(new Action(ExitApp)), null, Timeout.Infinite, executeOnlyOnce: true);
+
+        // Autostart always points at this exe (matters after replacing the file).
+        if (_state.Settings.AutoStart) Settings.ApplyAutoStart(true);
+
+        // Last results from disk: the window opens with the list right away, no new scan needed.
+        _state.LoadCache();
 
         _timer.Tick += async (_, _) => await RunCheck();
 
@@ -121,6 +134,8 @@ public sealed class TrayContext : ApplicationContext
         _tray.Visible = false;
         _showWait.Unregister(null);
         _showEvent.Dispose();
+        _exitWait.Unregister(null);
+        _exitEvent.Dispose();
         _form?.AllowClose();
         _form?.Close();
         _tray.Dispose();

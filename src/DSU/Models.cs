@@ -11,6 +11,7 @@ public sealed class InstalledApp
     public string? InstallLocation { get; init; }
     /// <summary>DisplayIcon from the registry, main exe for portable, logo file for Store apps.</summary>
     public string? IconPath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public string Key => Name + "|" + Version;
     /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
     public bool Recognized { get; set; }
