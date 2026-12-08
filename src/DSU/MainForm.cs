@@ -387,7 +387,7 @@ public sealed class MainForm : Form
             };
             rb.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
             rb.FlatAppearance.CheckedBackColor = NavSel;
-            rb.CheckedChanged += (_, _) => { if (rb.Checked) { _filter = f; RefreshAll(); } };
+            rb.CheckedChanged += (_, _) => { if (rb.Checked) { _filter = f; RefreshAll(); InvalidateHeader(); } };
             _filterButtons[f] = rb;
             filters.Controls.Add(rb);
         }
@@ -430,14 +430,14 @@ public sealed class MainForm : Form
         _list.ColumnClick += (_, e) =>
         {
             if (e.Column == _chkColumn) ToggleAllChecks();
-            else if (e.Column == 3 && _view == View.Programs) ShowStatusFilter();
+            else if (e.Column == 3 && _view == View.Programs && _filter == Filter.All) ShowStatusFilter();
             else if (e.Column != _btnColumn) SortBy(e.Column);
         };
         // "Обновить" button inside each row (last column), drawn by us.
         _list.OwnerDraw = true;
         _list.DrawColumnHeader += (_, e) =>
         {
-            if (_view != View.Programs || e.ColumnIndex != 3) { e.DrawDefault = true; return; }
+            if (_view != View.Programs || e.ColumnIndex != 3 || _filter != Filter.All) { e.DrawDefault = true; return; }
             // "Статус" + filter triangle at the right edge (blue when a filter is on)
             e.DrawBackground();
             var g = e.Graphics;
@@ -974,7 +974,9 @@ public sealed class MainForm : Form
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
                 };
-                foreach (var pr in list.Where(x => Match(x.Name) && !_hiddenStatuses.Contains(StatusGroup(x)))
+                // the status filter works only on the "Все" tab
+                bool statusFilter = _filter == Filter.All;
+                foreach (var pr in list.Where(x => Match(x.Name) && !(statusFilter && _hiddenStatuses.Contains(StatusGroup(x))))
                              .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var (status, color, dim) = StatusOf(pr);
