@@ -72,7 +72,22 @@ public sealed class MainForm : Form
 
         BuildNav();
         var main = BuildMain();
+        // draggable border between the left menu and the list; its position is remembered
+        var splitter = new Splitter
+        {
+            Dock = DockStyle.Left,
+            Width = LogicalToDeviceUnits(5),
+            BackColor = Color.FromArgb(226, 229, 235),
+            MinSize = LogicalToDeviceUnits(180),
+            MinExtra = LogicalToDeviceUnits(600),
+        };
+        splitter.SplitterMoved += (_, _) =>
+        {
+            _state.Settings.NavWidth = (int)Math.Round(_nav.Width * 96f / DeviceDpi);
+            _state.Settings.Save();
+        };
         Controls.Add(main);
+        Controls.Add(splitter);
         Controls.Add(_nav);
 
         RestoreWindow();
@@ -211,7 +226,7 @@ public sealed class MainForm : Form
     void BuildNav()
     {
         _nav.Dock = DockStyle.Left;
-        _nav.Width = LogicalToDeviceUnits(230);
+        _nav.Width = LogicalToDeviceUnits(Math.Clamp(_state.Settings.NavWidth, 180, 600));
         _nav.BackColor = NavBg;
         _nav.Padding = new Padding(10, 14, 10, 12);
 
