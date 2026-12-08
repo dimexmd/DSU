@@ -106,6 +106,8 @@ public static class Loc
 
         ["btn_check"] = ("Проверить сейчас", "Verifică acum"),
         ["btn_update_all"] = ("Обновить все", "Actualizează tot"),
+        ["btn_update_sel_n"] = ("Обновить выбранные ({0})", "Actualizează selectate ({0})"),
+        ["col_check"] = ("✓", "✓"),
         ["btn_update_sel"] = ("Обновить выбранные", "Actualizează selectate"),
         ["search"] = ("Поиск программы", "Caută program"),
 

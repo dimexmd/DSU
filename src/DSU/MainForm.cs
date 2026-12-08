@@ -324,7 +324,7 @@ public sealed class MainForm : Form
         _btnSettings.Width = 44;
         _btnSettings.Click += (_, _) => ShowView(_view == View.Settings ? View.Programs : View.Settings);
         _btnLang.Width = 48;
-        _btnUpdateAll.Click += async (_, _) => await UpdateItems(_state.Actionable.ToList());
+        _btnUpdateAll.Click += async (_, _) => await UpdateItems(Chosen().ToList());
         _btnCheck.Click += async (_, _) => await _tray.RunCheck();
         _btnLang.Click += (_, _) => SetLanguage(Loc.Lang == "ru" ? "ro" : "ru");
         // top right: gear, and the search box to its left (language is in Settings now)
@@ -398,7 +398,11 @@ public sealed class MainForm : Form
         _list.ContextMenuStrip = _menu;
         _list.DoubleClick += async (_, _) => { if (_view == View.Programs) await UpdateItems(SelectedItems()); };
         _list.ColumnWidthChanged += OnColumnWidthChanged;
-        _list.ColumnClick += (_, e) => { if (e.Column != _btnColumn) SortBy(e.Column); };
+        _list.ColumnClick += (_, e) =>
+        {
+            if (e.Column == _chkColumn) ToggleAllChecks();
+            else if (e.Column != _btnColumn) SortBy(e.Column);
+        };
         // "Обновить" button inside each row (last column), drawn by us.
         _list.OwnerDraw = true;
         _list.DrawColumnHeader += (_, e) => e.DrawDefault = true;
@@ -408,6 +412,15 @@ public sealed class MainForm : Form
         {
             if (_btnColumn < 0 || e.Button != MouseButtons.Left) return;
             var hit = _list.HitTest(e.Location);
+            if (hit.Item?.Tag is ProgramRow cr && hit.SubItem != null &&
+                hit.Item.SubItems.IndexOf(hit.SubItem) == _chkColumn && Checkable(cr))
+            {
+                var id = cr.Item!.Id;
+                if (!_unchecked.Remove(id)) _unchecked.Add(id);
+                _list.Invalidate(hit.Item.Bounds);
+                UpdateUpdateAllButton();
+                return;
+            }
             if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate, WebUrl: { } site } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
@@ -555,13 +568,15 @@ public sealed class MainForm : Form
         switch (v)
         {
             case View.Programs:
-                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 250), ("col_source", 80), ("col_action", 112));
+                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 250), ("col_source", 80), ("col_action", 112), ("col_check", 34));
+                _list.Columns[6].DisplayIndex = 0;   // the checkbox column is shown first, on the left
                 break;
             case View.Log:
                 AddCols(("col_name", 230), ("col_time", 130), ("col_method", 80), ("col_what", 460), ("col_result", 100));
                 break;
         }
         _btnColumn = v == View.Programs ? 5 : -1;
+        _chkColumn = v == View.Programs ? 6 : -1;
         // the user's own widths for this view, if he changed them before
         if (_state.Settings.ColumnWidths.TryGetValue(v.ToString(), out var widths) && widths.Length == _list.Columns.Count)
             for (int i = 0; i < widths.Length; i++)
@@ -627,7 +642,7 @@ public sealed class MainForm : Form
 
         bool busy = _state.Checking || _state.JobRunning;
         _btnCheck.Enabled = !busy;
-        _btnUpdateAll.Enabled = !busy && _state.Actionable.Any();
+        UpdateUpdateAllButton();
 
         RefreshBanner();
         if (!(_state.Checking && _view == View.Programs)) RefreshList();   // frozen under the overlay while checking
@@ -798,7 +813,7 @@ public sealed class MainForm : Form
                     var (status, color, dim) = StatusOf(pr);
                     var source = pr.SourceText ?? pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
-                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "" })
+                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "", "" })
                     {
                         Tag = pr,
                         ImageKey = ImageFor(pr.IconKey, pr.Name),
@@ -919,8 +934,49 @@ public sealed class MainForm : Form
     bool CanUpdate(UpdateItem it) =>
         !it.Ignored && it.State is UpdState.Available or UpdState.Failed && !_state.JobRunning && !_state.Checking;
 
+    // ---- checkboxes: choose which updates "Обновить выбранные" installs --------------------
+
+    int _chkColumn = -1;
+    /// <summary>Updates the user unticked (new ones are ticked by default).</summary>
+    readonly HashSet<string> _unchecked = new(StringComparer.OrdinalIgnoreCase);
+
+    static bool Checkable(ProgramRow r) =>
+        r.Status == RowStatus.Update && r.Item is { Ignored: false } it && it.State is UpdState.Available or UpdState.Failed;
+
+    IEnumerable<UpdateItem> Chosen() => _state.Actionable.Where(i => !_unchecked.Contains(i.Id));
+
+    void ToggleAllChecks()
+    {
+        var all = _state.Actionable.Select(i => i.Id).ToList();
+        if (all.Any(id => !_unchecked.Contains(id))) foreach (var id in all) _unchecked.Add(id);
+        else _unchecked.Clear();
+        _list.Invalidate();
+        UpdateUpdateAllButton();
+    }
+
+    void UpdateUpdateAllButton()
+    {
+        int total = _state.Actionable.Count(), chosen = Chosen().Count();
+        _btnUpdateAll.Text = chosen < total ? Loc.F("btn_update_sel_n", chosen) : Loc.T("btn_update_all");
+        _btnUpdateAll.Enabled = !(_state.Checking || _state.JobRunning) && chosen > 0;
+    }
+
     void DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
+        if (e.ColumnIndex == _chkColumn && e.Item?.Tag is ProgramRow cr)
+        {
+            using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
+                e.Graphics.FillRectangle(bg, e.Bounds);
+            if (Checkable(cr))
+            {
+                var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
+                var pt = new Point(e.Bounds.X + (e.Bounds.Width - glyph.Width) / 2, e.Bounds.Y + (e.Bounds.Height - glyph.Height) / 2);
+                CheckBoxRenderer.DrawCheckBox(e.Graphics, pt, _unchecked.Contains(cr.Item!.Id)
+                    ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal
+                    : System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
+            }
+            return;
+        }
         string? webUrl = null;
         UpdateItem? it = null;
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
