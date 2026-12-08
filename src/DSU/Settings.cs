@@ -9,6 +9,8 @@ public sealed class Settings
     public int CheckIntervalHours { get; set; } = 6;
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;
+    /// <summary>What the window's ✕ does: "ask", "exit" or "tray".</summary>
+    public string CloseAction { get; set; } = "ask";
     public bool CheckSelfUpdate { get; set; } = true;
     /// <summary>Also take test builds (GitHub pre-releases) when DSU updates itself.</summary>
     public bool TestBuilds { get; set; } = true;

@@ -79,14 +79,55 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // The window closes to the tray; "Exit" is in the tray menu.
+        // ✕: ask (or do the remembered choice) — exit or go to the tray.
         if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            Hide();
+            var action = _state.Settings.CloseAction;
+            if (action != "exit" && action != "tray") action = AskCloseAction();
+            if (action == "exit") BeginInvoke(new Action(_tray.ExitApp));
+            else if (action == "tray") Hide();
             return;
         }
         base.OnFormClosing(e);
+    }
+
+    // _ : minimize straight to the tray.
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized && Visible)
+        {
+            Hide();
+            WindowState = FormWindowState.Normal;
+        }
+    }
+
+    string AskCloseAction()
+    {
+        var exit = new TaskDialogButton(Loc.T("close_exit"));
+        var tray = new TaskDialogButton(Loc.T("close_tray"));
+        var cancel = new TaskDialogButton(Loc.T("close_cancel"));
+        var remember = new TaskDialogVerificationCheckBox(Loc.T("close_remember"));
+        var page = new TaskDialogPage
+        {
+            Caption = Loc.T("app_title"),
+            Heading = Loc.T("close_heading"),
+            Text = Loc.T("close_text"),
+            Buttons = { exit, tray, cancel },
+            DefaultButton = tray,
+            Verification = remember,
+            Icon = TaskDialogIcon.Information,
+        };
+        var r = TaskDialog.ShowDialog(this, page);
+        string action = r == exit ? "exit" : r == tray ? "tray" : "cancel";
+        if (action != "cancel" && remember.Checked)
+        {
+            _state.Settings.CloseAction = action;
+            _state.Settings.Save();
+            BuildSettings();
+        }
+        return action;
     }
 
     // ---- layout ---------------------------------------------------------------------------
@@ -749,6 +790,15 @@ public sealed class MainForm : Form
             if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
         };
         p.Controls.Add(lang);
+
+        // ✕ behaviour
+        p.Controls.Add(Caption("set_close"));
+        var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+        var closeKeys = new[] { "ask", "exit", "tray" };
+        close.Items.AddRange(new object[] { Loc.T("set_close_ask"), Loc.T("set_close_exit"), Loc.T("set_close_tray") });
+        close.SelectedIndex = Math.Max(0, Array.IndexOf(closeKeys, s.CloseAction));
+        close.SelectedIndexChanged += (_, _) => { s.CloseAction = closeKeys[close.SelectedIndex]; s.Save(); };
+        p.Controls.Add(close);
 
         // interval
         p.Controls.Add(Caption("set_interval"));
