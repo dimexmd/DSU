@@ -521,6 +521,12 @@ public sealed class MainForm : Form
 
     void ShowView(View v)
     {
+        // coming back to "Программы" from another section always opens the "Все" tab
+        if (v == View.Programs && _view != View.Programs && _filterButtons.Count > 0)
+        {
+            _filter = Filter.All;
+            _filterButtons[Filter.All].Checked = true;
+        }
         if (_columnsDirty) { _columnsDirty = false; _state.Settings.Save(); }
         _view = v;
         foreach (var (k, b) in _navButtons)
