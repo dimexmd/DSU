@@ -36,6 +36,8 @@ public sealed class Settings
     public Dictionary<string, string> Mappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>winget id → version the user chose to skip (the next version is shown again).</summary>
     public bool DeleteNewShortcuts { get; set; } = true;
+    /// <summary>Program name → user's own source (GitHub / web page).</summary>
+    public Dictionary<string, CustomSource> CustomSources { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, PackageOptions> PackageOptions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> SkippedVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Extra ids the user marked as "updates itself".</summary>

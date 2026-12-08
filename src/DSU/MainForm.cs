@@ -329,8 +329,24 @@ public sealed class MainForm : Form
         _btnLang.Click += (_, _) => SetLanguage(Loc.Lang == "ru" ? "ro" : "ru");
         // top right: gear, and the search box to its left (language is in Settings now)
         buttons.Controls.Add(_btnSettings);
+        var clear = new Button
+        {
+            Text = "✕",
+            FlatStyle = FlatStyle.Flat,
+            Size = new Size(LogicalToDeviceUnits(28), LogicalToDeviceUnits(28)),
+            Margin = new Padding(0, 4, 8, 0),
+            BackColor = Color.White,
+            Cursor = Cursors.Hand,
+            Visible = false,
+            TabStop = false,
+        };
+        clear.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+        clear.Click += (_, _) => { _search.Clear(); _search.Focus(); };
+        _search.TextChanged += (_, _) => clear.Visible = _search.TextLength > 0;
+        _search.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { _search.Clear(); e.SuppressKeyPress = true; } };
+        buttons.Controls.Add(clear);
         _search.Width = 260;
-        _search.Margin = new Padding(0, 5, 8, 0);
+        _search.Margin = new Padding(0, 5, 2, 0);
         buttons.Controls.Add(_search);
         header.Controls.Add(buttons);
         header.Controls.Add(_title);
@@ -396,7 +412,18 @@ public sealed class MainForm : Form
         _list.HideSelection = false;
         _list.BorderStyle = BorderStyle.FixedSingle;
         _list.ContextMenuStrip = _menu;
-        _list.DoubleClick += async (_, _) => { if (_view == View.Programs) await UpdateItems(SelectedItems()); };
+        // double-click: program card (with "Обновить" inside when there is an update)
+        _list.DoubleClick += async (_, _) =>
+        {
+            if (_view != View.Programs || SelectedRows() is not { Count: 1 } one) return;
+            var r = one[0];
+            var (status, _, _) = StatusOf(r);
+            Image? img = r.IconKey != null && _state.IconsByKey.TryGetValue(r.IconKey, out var b) ? b : null;
+            bool can = Checkable(r) && !_state.JobRunning && !_state.Checking;
+            using var card = new ProgramCard(r, img, status, can);
+            card.ShowDialog(this);
+            if (card.UpdateRequested && r.Item != null) await UpdateItems(new List<UpdateItem> { r.Item });
+        };
         _list.ColumnWidthChanged += OnColumnWidthChanged;
         _list.ColumnClick += (_, e) =>
         {
@@ -1147,7 +1174,18 @@ public sealed class MainForm : Form
             bool ignored = first.Status == RowStatus.Ignored;
             _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
             if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store)
+            {
                 _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
+                bool has = _state.Settings.CustomSources.TryGetValue(app.Name, out var curSrc);
+                _menu.Items.Add(Loc.T(has ? "menu_source_edit" : "menu_source"), null, async (_, _) =>
+                {
+                    using var dlg = new SourceDialog(app, curSrc);
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    UseWaitCursor = true;
+                    try { await _state.SetCustomSource(app, dlg.Removed ? null : dlg.Result); }
+                    finally { UseWaitCursor = false; }
+                }).Enabled = !busy;
+            }
         }
 
         if (first.WebUrl is { } siteUrl)
@@ -1412,6 +1450,20 @@ public sealed class MainForm : Form
         fRow.Controls.Add(rem);
         p.Controls.Add(fRow);
 
+        // bundles: save the list of programs / install from a list (another PC, new Windows)
+        p.Controls.Add(Caption("set_bundles"));
+        p.Controls.Add(new Label { Text = Loc.T("set_bundles_hint"), AutoSize = true, ForeColor = Muted, MaximumSize = new Size(LogicalToDeviceUnits(560), 0) });
+        var bRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+        var bExport = new Button { Text = Loc.T("bundle_export") };
+        var bImport = new Button { Text = Loc.T("bundle_import") };
+        StyleButton(bExport, false); StyleButton(bImport, false);
+        bExport.Margin = new Padding(0);
+        bExport.Click += async (_, _) => await ExportBundle();
+        bImport.Click += async (_, _) => await ImportBundle();
+        bRow.Controls.Add(bExport);
+        bRow.Controls.Add(bImport);
+        p.Controls.Add(bRow);
+
         p.Controls.Add(new Label { Text = Loc.F("set_data", Settings.DataDir), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
         p.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 0, 0) });
 
@@ -1492,6 +1544,52 @@ public sealed class MainForm : Form
             parent.Controls.SetChildIndex(p, idx);
         }
         _about = p;
+    }
+
+    async Task ExportBundle()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Filter = Loc.T("bundle_filter"),
+            FileName = $"DSU-{Environment.MachineName}-{DateTime.Now:yyyy-MM-dd}.json",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        UseWaitCursor = true;
+        try
+        {
+            var (code, _) = await Winget.ExportAsync(dlg.FileName);
+            int n = File.Exists(dlg.FileName) ? Winget.ReadBundle(dlg.FileName).Count : 0;
+            MessageBox.Show(this, n > 0 ? Loc.F("bundle_saved", n, dlg.FileName) : Loc.F("bundle_fail", code),
+                Loc.T("app_title"), MessageBoxButtons.OK, n > 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        finally { UseWaitCursor = false; }
+    }
+
+    async Task ImportBundle()
+    {
+        using var dlg = new OpenFileDialog { Filter = Loc.T("bundle_filter") };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        List<(string id, string source)> all;
+        try { all = Winget.ReadBundle(dlg.FileName); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.F("bundle_bad", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        UseWaitCursor = true;
+        HashSet<string> have;
+        try { have = new HashSet<string>(await _state.InstalledIdsAsync(), StringComparer.OrdinalIgnoreCase); }
+        finally { UseWaitCursor = false; }
+        var missing = all.Where(p => !have.Contains(p.id)).ToList();
+        if (missing.Count == 0)
+        {
+            MessageBox.Show(this, Loc.T("bundle_all_here"), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var pick = new BundleDialog(missing, all.Count - missing.Count);
+        if (pick.ShowDialog(this) != DialogResult.OK || pick.Selected.Count == 0) return;
+        ShowView(View.Programs);
+        await _state.InstallFromBundleAsync(pick.Selected, AskClose);
     }
 
     async Task ApplySelfUpdateAsk()

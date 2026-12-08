@@ -61,7 +61,7 @@ public static class Updater
 
                 // 2) Install.
                 var tracker = new ProgressTracker(it.Id, report);
-                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, it.Options) : Winget.UpgradeArgs(it.Id, it.Source, it.Options), InstallTimeout, ct, tracker.OnSegment);
+                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, it.Options, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, it.Options), InstallTimeout, ct, tracker.OnSegment);
                 var (outcome, what, arg) = Winget.Explain(code, output);
 
                 if (outcome == Winget.Outcome.Ok)

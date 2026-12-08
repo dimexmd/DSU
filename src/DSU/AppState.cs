@@ -112,6 +112,39 @@ public sealed class AppState
         Raise();
     }
 
+    /// <summary>Asks the program's own source for the newest version (stored like Chocolatey answers).</summary>
+    async Task RefreshCustom(InstalledApp a)
+    {
+        if (!Settings.CustomSources.TryGetValue(a.Name, out var src)) return;
+        try
+        {
+            var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version);
+            Web[a.Name] = new WebInfo { Version = ver ?? "", Url = url, Title = src.Kind, Checked = DateTime.Now };
+        }
+        catch { }
+    }
+
+    public async Task SetCustomSource(InstalledApp a, CustomSource? src)
+    {
+        Settings.CustomSources.Remove(a.Name);
+        Web.Remove(a.Name);
+        if (src != null) Settings.CustomSources[a.Name] = src;
+        Settings.Save();
+        if (src != null) await RefreshCustom(a);
+        SaveCache();
+        Raise();
+    }
+
+    /// <summary>Installs packages from a bundle, through the same queue as updates.</summary>
+    public Task InstallFromBundleAsync(List<(string id, string source)> packages, Func<List<string>, bool?> askClose) =>
+        StartUpdatesAsync(packages.Select(p => new UpdateItem
+        {
+            Name = p.id, Id = p.id, Source = p.source, Mapped = true, State = UpdState.Available,
+        }).ToList(), askClose);
+
+    /// <summary>Ids of installed packages winget knows (to skip what's already here when importing).</summary>
+    public Task<List<string>> InstalledIdsAsync() => Winget.GetExportIdsAsync(CancellationToken.None);
+
     // ---- check one program (context menu) -----------------------------------------------------
 
     /// <summary>Checks a single program and returns a readable result; ok = false means "update found / problem".</summary>
@@ -121,7 +154,11 @@ public sealed class AppState
         if (Checking || JobRunning) return ("", false);
         try
         {
-            if (r.App != null && Settings.Mappings.TryGetValue(r.App.Name, out var mid))
+            if (r.App != null && Settings.CustomSources.ContainsKey(r.App.Name))
+            {
+                await RefreshCustom(r.App);
+            }
+            else if (r.App != null && Settings.Mappings.TryGetValue(r.App.Name, out var mid))
             {
                 var latest = await Winget.LatestVersionAsync(mid);
                 Items.RemoveAll(i => Cmp.Equals(i.Id, mid));
@@ -197,6 +234,23 @@ public sealed class AppState
         foreach (var a in Apps)
         {
             if (!used.Add(a.Key)) continue;
+            if (!IsAppIgnored(a) && !a.Recognized && Settings.CustomSources.TryGetValue(a.Name, out var cs))
+            {
+                var csName = cs.Kind == "github" ? "GitHub" : Loc.T("src_site");
+                if (Web.TryGetValue(a.Name, out var cw) && cw.Version.Length > 0)
+                {
+                    bool newer = Classifier.CompareVersions(cw.Version, a.Version) > 0;
+                    rows.Add(new ProgramRow
+                    {
+                        Name = a.Name, App = a,
+                        Status = newer ? RowStatus.WebUpdate : RowStatus.Latest,
+                        WebVersion = newer ? cw.Version : null, WebUrl = cw.Url, SourceText = csName,
+                    });
+                }
+                else
+                    rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Unknown, WebUrl = cs.Url, SourceText = csName });
+                continue;
+            }
             if (!IsAppIgnored(a) && IsPlainUnknown(a) && Settings.SourceWeb &&
                 Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0)
             {
@@ -252,7 +306,7 @@ public sealed class AppState
     /// <summary>Would the program be shown as "Не опознана" (before the catalog lookup)?</summary>
     bool IsPlainUnknown(InstalledApp a) =>
         !a.Recognized && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
-        !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) &&
+        !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
         !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a);
 
@@ -451,6 +505,15 @@ public sealed class AppState
                     });
                     foreach (var (k, v) in found) Web[k] = v;
                 }
+            }
+
+            // User's own sources (GitHub / web page) for programs no catalog knows
+            var custom = apps.Where(a => !a.Recognized && Settings.CustomSources.ContainsKey(a.Name))
+                .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            if (custom.Count > 0)
+            {
+                Stage("chk_custom");
+                foreach (var a in custom) await RefreshCustom(a);
             }
 
             Stage("chk_icons");

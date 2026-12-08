@@ -212,6 +212,18 @@ public static class Winget
 
     static readonly Regex UrlLine = new(@"^\s*([^:\r\n]{2,60}?)\s*:\s*(https?://\S+)", RegexOptions.Multiline);
 
+    /// <summary>Readable "winget show" text: from the "Found …" line on, without progress noise.</summary>
+    public static async Task<string> ShowAsync(string id, CancellationToken ct = default)
+    {
+        var (code, output) = await RunAsync($"show --id \"{id}\" --exact {Common}", TimeSpan.FromMinutes(2), ct);
+        if (code != 0) return "";
+        var lines = output.Replace("\r\n", "\n").Split('\n')
+            .Select(l => { var i = l.LastIndexOf('\r'); return i >= 0 ? l[(i + 1)..] : l; })
+            .Where(l => l.Trim().Length > 1 && !l.Trim().All(c => c is '-' or '\\' or '|' or '/' or ' ' or '█' or '▒'))
+            .ToList();
+        return string.Join("\r\n", lines);
+    }
+
     /// <summary>"Что нового": release notes link of the package, else its homepage.</summary>
     public static async Task<string?> ReleaseNotesUrlAsync(string id, CancellationToken ct = default)
     {
@@ -233,8 +245,29 @@ public static class Winget
         return f;
     }
 
-    public static string InstallArgs(string id, PackageOptions? o = null) =>
-        $"install --id \"{id}\" --exact --source winget {Flags(o)} --accept-package-agreements {Common}";
+    public static string InstallArgs(string id, PackageOptions? o = null, string source = "winget") =>
+        $"install --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} {Flags(o)} --accept-package-agreements {Common}";
+
+    /// <summary>Saves the list of installed packages winget knows (a "bundle") to a JSON file.</summary>
+    public static Task<(int code, string output)> ExportAsync(string file) =>
+        RunAsync($"export -o \"{file}\" {Common}", TimeSpan.FromMinutes(5));
+
+    /// <summary>Reads a bundle (winget export format): (id, source) pairs.</summary>
+    public static List<(string id, string source)> ReadBundle(string file)
+    {
+        var res = new List<(string, string)>();
+        using var doc = JsonDocument.Parse(File.ReadAllText(file));
+        if (!doc.RootElement.TryGetProperty("Sources", out var sources)) return res;
+        foreach (var s in sources.EnumerateArray())
+        {
+            var src = s.TryGetProperty("SourceDetails", out var d) && d.TryGetProperty("Name", out var n) ? n.GetString() ?? "winget" : "winget";
+            if (s.TryGetProperty("Packages", out var pk))
+                foreach (var p in pk.EnumerateArray())
+                    if (p.TryGetProperty("PackageIdentifier", out var id) && id.GetString() is { Length: > 0 } v)
+                        res.Add((v, src));
+        }
+        return res;
+    }
 
     public static string UpgradeArgs(string id, string source, PackageOptions? o = null) =>
         $"upgrade --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} {Flags(o)} --include-unknown --accept-package-agreements {Common}";
