@@ -428,6 +428,7 @@ public sealed class MainForm : Form
         _list.ColumnClick += (_, e) =>
         {
             if (e.Column == _chkColumn) ToggleAllChecks();
+            else if (e.Column == 3 && _view == View.Programs) ShowStatusFilter();
             else if (e.Column != _btnColumn) SortBy(e.Column);
         };
         // "Обновить" button inside each row (last column), drawn by us.
@@ -566,6 +567,7 @@ public sealed class MainForm : Form
         {
             _filter = Filter.All;
             _filterButtons[Filter.All].Checked = true;
+            _hiddenStatuses.Clear();
         }
         if (_columnsDirty) { _columnsDirty = false; _state.Settings.Save(); }
         _view = v;
@@ -675,6 +677,58 @@ public sealed class MainForm : Form
         if (!(_state.Checking && _view == View.Programs)) RefreshList();   // frozen under the overlay while checking
         UpdateProgress();
         UpdateOverlay();
+        if (_view == View.Programs && _list.Columns.Count > 3)
+            _list.Columns[3].Text = Loc.T("col_status") + (_hiddenStatuses.Count > 0 ? "  ▼ " + Loc.T("flt_on") : "  ▾");
+    }
+
+    // ---- status filter (click on the "Статус" header) ---------------------------------------
+
+    readonly HashSet<RowStatus> _hiddenStatuses = new();
+
+    static readonly (RowStatus st, string key)[] StatusChoices =
+    {
+        (RowStatus.Update, "rs_update"), (RowStatus.WebUpdate, "rs_web"), (RowStatus.Latest, "rs_latest"),
+        (RowStatus.Unknown, "rs_unknown"), (RowStatus.Abandoned, "rs_abandoned"), (RowStatus.SelfUpdating, "rs_self"),
+        (RowStatus.Store, "rs_store"), (RowStatus.Game, "rs_game"), (RowStatus.Component, "rs_component"),
+        (RowStatus.Ignored, "rs_ignored"),
+    };
+
+    /// <summary>Skipped versions count as "Игнорируется" in this filter, like in the tabs.</summary>
+    static RowStatus StatusGroup(ProgramRow r) => r.Status;
+
+    void ShowStatusFilter()
+    {
+        var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
+        var counts = _rows.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var (st, key) in StatusChoices)
+        {
+            if (!counts.TryGetValue(st, out var n)) continue;   // only statuses that exist in the list
+            var it = new ToolStripMenuItem($"{Loc.T(key)}  ({n})") { CheckOnClick = true, Checked = !_hiddenStatuses.Contains(st), Tag = st };
+            it.CheckedChanged += (_, _) =>
+            {
+                if (it.Checked) _hiddenStatuses.Remove(st); else _hiddenStatuses.Add(st);
+                RefreshList();
+                _list.Columns[3].Text = Loc.T("col_status") + (_hiddenStatuses.Count > 0 ? "  ▼ " + Loc.T("flt_on") : "  ▾");
+            };
+            menu.Items.Add(it);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Loc.T("flt_show_all"), null, (_, _) =>
+        {
+            _hiddenStatuses.Clear();
+            foreach (var mi in menu.Items.OfType<ToolStripMenuItem>()) if (mi.CheckOnClick) mi.Checked = true;
+        });
+        menu.Items.Add(Loc.T("flt_hide_all"), null, (_, _) =>
+        {
+            foreach (var mi in menu.Items.OfType<ToolStripMenuItem>()) if (mi.CheckOnClick) mi.Checked = false;
+        });
+        // stay open while ticking; close on click outside
+        menu.Closing += (_, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
+        menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
+        int x = 0;
+        for (int i = 0; i < 3; i++) x += _list.Columns[i].Width;
+        foreach (ColumnHeader c in _list.Columns) if (c.DisplayIndex < _list.Columns[3].DisplayIndex && c.Index > 3) x += c.Width;
+        menu.Show(_list, new Point(x, LogicalToDeviceUnits(24)));
     }
 
     /// <summary>While a check runs, the program list is covered with a dimmed picture and an animation.</summary>
@@ -878,7 +932,7 @@ public sealed class MainForm : Form
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
                 };
-                foreach (var pr in list.Where(x => Match(x.Name))
+                foreach (var pr in list.Where(x => Match(x.Name) && !_hiddenStatuses.Contains(StatusGroup(x)))
                              .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var (status, color, dim) = StatusOf(pr);
