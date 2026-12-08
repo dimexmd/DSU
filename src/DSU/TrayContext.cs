@@ -78,6 +78,13 @@ public sealed class TrayContext : ApplicationContext
         OnChanged();
     }
 
+    /// <summary>On opening the window: quick look for new/removed programs; winget only if something new.</summary>
+    async Task QuickRescan()
+    {
+        if (await _state.QuickRescanAsync())
+            await RunCheck();
+    }
+
     public async Task RunCheck()
     {
         _timer.Stop();
@@ -124,6 +131,7 @@ public sealed class TrayContext : ApplicationContext
             _form = new MainForm(_state, this, _icon);
         _form.RefreshAll();
         _form.Show();
+        _ = QuickRescan();
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
         _form.Activate();
     }

@@ -146,6 +146,44 @@ public sealed class AppState
         catch { }
     }
 
+    // ---- quick rescan when the window opens -------------------------------------------------
+
+    DateTime _lastQuick = DateTime.MinValue;
+
+    /// <summary>
+    /// Re-reads the installed programs only (registry, Store, portable folders — no winget).
+    /// Returns true when new programs appeared, so a full check is worth running.
+    /// </summary>
+    public async Task<bool> QuickRescanAsync()
+    {
+        if (Checking || JobRunning || DateTime.Now - _lastQuick < TimeSpan.FromMinutes(1)) return false;
+        _lastQuick = DateTime.Now;
+        var folders = Settings.PortableFolders.ToList();
+        var fresh = await Task.Run(() => Scanner.Scan(folders));
+        if (Checking || JobRunning) return false;
+
+        var oldByKey = Apps.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
+        var added = fresh.Where(a => !oldByKey.ContainsKey(a.Key)).ToList();
+        bool removed = fresh.Count - added.Count != oldByKey.Count;
+        if (added.Count == 0 && !removed) return false;
+
+        foreach (var a in fresh)
+            a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
+
+        var icons = new Dictionary<string, Bitmap>(IconsByKey);
+        await Task.Run(() =>
+        {
+            foreach (var a in added)
+                if (!icons.ContainsKey(a.Key) && Icons.Load(a) is { } b) icons[a.Key] = b;
+        });
+        IconsByKey = icons;
+        IconsVersion++;
+        Apps = fresh;
+        SaveCache();
+        Raise();
+        return added.Count > 0;
+    }
+
     // ---- check ----------------------------------------------------------------------------
 
     public async Task CheckAsync(bool notify)
