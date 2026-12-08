@@ -76,7 +76,7 @@ public static class Classifier
     static readonly Regex AbandonedName = new(
         @"silverlight|winpcap|adobe flash|flash player|shockwave|quicktime|registry mechanic|your uninstaller|" +
         @"^unlocker\b|java\(tm\) [67]\b|java [67] update|internet explorer|windows live|picasa|winrar 3\.|" +
-        @"skype 7|ccleaner 5\.",
+        @"skype 7|ccleaner 5\.|cleanmy\W*pc",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static bool IsAbandoned(InstalledApp a) => AbandonedName.IsMatch(a.Name);
@@ -84,7 +84,19 @@ public static class Classifier
     public static bool IsSelfUpdatingName(string name) =>
         SelfUpdatingNames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase));
 
+    static readonly Regex GameName = new(
+        @"counter-strike|need for speed|grand theft auto|\bgta\b|euro truck|american truck|efootball|pro evolution|\bpes 20|\bfifa\b|" +
+        @"call of duty|battlefield|assassin|far cry|the sims|minecraft|world of tanks|half-life|witcher|cyberpunk",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Web apps installed from a browser (Edge/Chrome "install this site as an app"): the browser updates them.</summary>
+    public static bool IsWebApp(InstalledApp a) =>
+        a.UninstallString is { } u &&
+        (u.Contains("--uninstall-app-id", StringComparison.OrdinalIgnoreCase) || u.Contains("_proxy.exe", StringComparison.OrdinalIgnoreCase));
+
     public static bool IsGame(InstalledApp a) =>
+        GameName.IsMatch(a.Name) ||
+        a.Publisher.Contains("repack", StringComparison.OrdinalIgnoreCase) ||
         (a.InstallLocation is { } loc && GameFolders.Any(g => loc.Contains(g, StringComparison.OrdinalIgnoreCase))) ||
         a.Publisher.Equals("Valve", StringComparison.OrdinalIgnoreCase) ||
         a.Publisher.Contains("Konami", StringComparison.OrdinalIgnoreCase) ||

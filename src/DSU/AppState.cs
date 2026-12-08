@@ -157,7 +157,7 @@ public sealed class AppState
                 : a.Recognized || Settings.Mappings.ContainsKey(a.Name) ? RowStatus.Latest
                 : Classifier.IsComponent(a) ? RowStatus.Component
                 : Classifier.IsGame(a) ? RowStatus.Game
-                : Classifier.IsSelfUpdatingName(a.Name) ? RowStatus.SelfUpdating
+                : Classifier.IsSelfUpdatingName(a.Name) || Classifier.IsWebApp(a) ? RowStatus.SelfUpdating
                 : RowStatus.Unknown;
             rows.Add(new ProgramRow { Name = a.Name, App = a, Status = st });
         }
@@ -189,7 +189,7 @@ public sealed class AppState
         !a.Recognized && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
-        !Classifier.IsSelfUpdatingName(a.Name);
+        !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a);
 
     static string CachePath => Path.Combine(Settings.DataDir, "cache.json");
 
