@@ -144,6 +144,7 @@ public sealed class TrayContext : ApplicationContext
         _showEvent.Dispose();
         _exitWait.Unregister(null);
         _exitEvent.Dispose();
+        if (_form != null && !_form.IsDisposed && _form.Visible) _form.SaveWindow();
         _form?.AllowClose();
         _form?.Close();
         _tray.Dispose();

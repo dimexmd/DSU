@@ -64,6 +64,7 @@ public sealed class MainForm : Form
         Controls.Add(main);
         Controls.Add(_nav);
 
+        RestoreWindow();
         ApplyTexts();
         ShowView(View.Updates);
         _state.ProgressChanged += UpdateProgress;
@@ -85,6 +86,7 @@ public sealed class MainForm : Form
             e.Cancel = true;
             var action = _state.Settings.CloseAction;
             if (action != "exit" && action != "tray") action = AskCloseAction();
+            SaveWindow();
             if (action == "exit") BeginInvoke(new Action(_tray.ExitApp));
             else if (action == "tray") Hide();
             return;
@@ -92,14 +94,55 @@ public sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
-    // _ : minimize straight to the tray.
+    FormWindowState _lastState = FormWindowState.Normal;
+
+    // _ : minimize straight to the tray, remembering whether the window was maximized.
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        if (WindowState == FormWindowState.Minimized && Visible)
+        if (WindowState == FormWindowState.Minimized)
         {
-            Hide();
-            WindowState = FormWindowState.Normal;
+            if (Visible)
+            {
+                SaveWindow();
+                Hide();
+                WindowState = _lastState; // shown again exactly as it was
+            }
+        }
+        else
+        {
+            _lastState = WindowState;
+        }
+    }
+
+    /// <summary>Saves size, position and maximized state for the next start.</summary>
+    public void SaveWindow()
+    {
+        var s = _state.Settings;
+        var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        s.WindowBounds = new[] { b.X, b.Y, b.Width, b.Height };
+        s.WindowMaximized = WindowState == FormWindowState.Maximized ||
+                            (WindowState == FormWindowState.Minimized && _lastState == FormWindowState.Maximized);
+        s.Save();
+    }
+
+    void RestoreWindow()
+    {
+        var s = _state.Settings;
+        if (s.WindowBounds is { Length: 4 } w)
+        {
+            var r = new Rectangle(w[0], w[1], w[2], w[3]);
+            // only if it's still on one of the screens
+            if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(r)) && r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height)
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+            }
+        }
+        if (s.WindowMaximized)
+        {
+            WindowState = FormWindowState.Maximized;
+            _lastState = FormWindowState.Maximized;
         }
     }
 

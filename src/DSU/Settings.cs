@@ -11,6 +11,9 @@ public sealed class Settings
     public bool NotifyOnUpdates { get; set; } = true;
     /// <summary>What the window's ✕ does: "ask", "exit" or "tray".</summary>
     public string CloseAction { get; set; } = "ask";
+    /// <summary>Window position/size (x, y, width, height) and whether it was maximized.</summary>
+    public int[]? WindowBounds { get; set; }
+    public bool WindowMaximized { get; set; }
     public bool CheckSelfUpdate { get; set; } = true;
     /// <summary>Also take test builds (GitHub pre-releases) when DSU updates itself.</summary>
     public bool TestBuilds { get; set; } = true;
