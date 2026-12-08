@@ -146,6 +146,11 @@ public sealed class AppState
                 });
                 continue;
             }
+            if (a.Scope == InstallScope.Store && !IsAppIgnored(a))
+            {
+                rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Store, SourceText = "Store" });
+                continue;
+            }
             RowStatus st =
                 IsAppIgnored(a) ? RowStatus.Ignored
                 : Classifier.IsAbandoned(a) ? RowStatus.Abandoned

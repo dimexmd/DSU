@@ -10,6 +10,7 @@ public enum RowStatus
     Unknown,       // no source knows it
     SelfUpdating,  // updates itself (browser, Office, antivirus…)
     Game,          // updated by Steam / a game launcher
+    Store,         // Microsoft Store app — the Store updates it
     Component,     // driver, runtime part, Windows update…
     Abandoned,     // no longer supported — better removed
     Ignored,       // hidden by the user
@@ -38,7 +39,7 @@ public sealed class ProgramRow
         RowStatus.Update or RowStatus.WebUpdate => 0,
         RowStatus.Latest => 1,
         RowStatus.Unknown or RowStatus.Abandoned => 2,
-        RowStatus.SelfUpdating or RowStatus.Game => 3,
+        RowStatus.SelfUpdating or RowStatus.Game or RowStatus.Store => 3,
         RowStatus.Component => 4,
         _ => 5,
     };

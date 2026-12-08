@@ -129,7 +129,7 @@ public static class Scanner
                 var (display, logo) = ReadAppxManifest(loc);
                 res.Add(new InstalledApp
                 {
-                    Name = display ?? name,
+                    Name = display ?? PrettyStoreName(name),
                     Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
                     Scope = InstallScope.Store,
                     InstallLocation = loc,
@@ -170,6 +170,24 @@ public static class Scanner
         }
         catch { }
         return res;
+    }
+
+    /// <summary>"Microsoft.BingWeather" → "Bing Weather", "Microsoft.MicrosoftStickyNotes" → "Microsoft Sticky Notes".</summary>
+    static string PrettyStoreName(string id)
+    {
+        var s = id.Contains('.') ? id[(id.IndexOf('.') + 1)..] : id;
+        var sb = new StringBuilder();
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c == '.' || c == '_') { sb.Append(' '); continue; }
+            bool split = i > 0 && char.IsUpper(c) &&
+                         (char.IsLower(s[i - 1]) || (i + 1 < s.Length && char.IsLower(s[i + 1]) && char.IsUpper(s[i - 1])));
+            if (split) sb.Append(' ');
+            sb.Append(c);
+        }
+        var r = sb.ToString().Trim();
+        return r.Length > 0 ? r : id;
     }
 
     /// <summary>Readable name and logo file of a Store app (names like "ms-resource:…" are skipped).</summary>

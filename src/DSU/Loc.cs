@@ -61,6 +61,7 @@ public static class Loc
         ["rs_self"] = ("Обновляется сама", "Se actualizează singur"),
         ["rs_game"] = ("Игра — обновляет Steam / лаунчер", "Joc — actualizat de Steam / launcher"),
         ["rs_component"] = ("Компонент / драйвер", "Componentă / driver"),
+        ["rs_store"] = ("Обновляет Microsoft Store", "Actualizat de Microsoft Store"),
         ["rs_ignored"] = ("Игнорируется", "Ignorat"),
         ["rs_abandoned"] = ("Больше не поддерживается — лучше удалить", "Nu mai este susținut — mai bine dezinstalați"),
         ["rs_skipped"] = ("Версия {0} пропущена", "Versiunea {0} omisă"),

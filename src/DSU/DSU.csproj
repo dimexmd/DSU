@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DSU</AssemblyName>
     <RootNamespace>DSU</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.7.1</Version>
     <Product>DIMEX Software Updater</Product>
     <AssemblyTitle>DIMEX Software Updater</AssemblyTitle>
     <Company>DIMEX</Company>

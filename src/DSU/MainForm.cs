@@ -211,7 +211,7 @@ public sealed class MainForm : Form
     void BuildNav()
     {
         _nav.Dock = DockStyle.Left;
-        _nav.Width = 220;
+        _nav.Width = LogicalToDeviceUnits(230);
         _nav.BackColor = NavBg;
         _nav.Padding = new Padding(10, 14, 10, 12);
 
@@ -876,6 +876,7 @@ public sealed class MainForm : Form
             RowStatus.Abandoned => ("⚠ " + Loc.T("rs_abandoned"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
+            RowStatus.Store => (Loc.T("rs_store"), Gray, true),
             RowStatus.Component => (Loc.T("rs_component"), Gray, true),
             _ => (Loc.T("rs_ignored"), Gray, true),
         };
