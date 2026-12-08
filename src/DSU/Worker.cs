@@ -34,7 +34,7 @@ public static class Worker
 
         try
         {
-            Updater.RunAsync(job.Items, Write).GetAwaiter().GetResult();
+            Updater.RunAsync(job.Items, Write, job.DeleteShortcuts).GetAwaiter().GetResult();
             return 0;
         }
         catch

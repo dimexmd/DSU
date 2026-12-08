@@ -31,6 +31,8 @@ public sealed class Settings
     /// <summary>User's mapping: installed program name → winget id (for programs winget didn't link itself).</summary>
     public Dictionary<string, string> Mappings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>winget id → version the user chose to skip (the next version is shown again).</summary>
+    public bool DeleteNewShortcuts { get; set; } = true;
+    public Dictionary<string, PackageOptions> PackageOptions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> SkippedVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Extra ids the user marked as "updates itself".</summary>
     public List<string> SelfUpdatingExtra { get; set; } = new();

@@ -36,6 +36,10 @@ public sealed class AppState
     public int JobTotal => _jobItems?.Count ?? 0;
 
     public event Action? Changed;
+    /// <summary>What the running check is doing now (Loc key), for the overlay.</summary>
+    public string CheckStage { get; private set; } = "";
+    public event Action? StageChanged;
+    void Stage(string key) { CheckStage = key; StageChanged?.Invoke(); }
     /// <summary>Download/install progress of the current item (doesn't rebuild the lists).</summary>
     public event Action? ProgressChanged;
 
@@ -248,6 +252,7 @@ public sealed class AppState
         Raise();
         try
         {
+            Stage("chk_scan");
             var folders = Settings.PortableFolders.ToList();
             var apps = await Task.Run(() => Scanner.Scan(folders));
 
@@ -263,10 +268,12 @@ public sealed class AppState
 
             // winget calls one after another: it does not like parallel runs.
             var ct = CancellationToken.None;
+            Stage("chk_winget");
             var ids = await Winget.GetExportIdsAsync(ct);
             var ups = (await Winget.GetUpgradesAsync(ct))
                 .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
                 .ToList();
+            Stage("chk_compare");
             var list = await Winget.GetListAsync(ct);
 
             // Long ids are cut with "…" in the table: restore them from the export.
@@ -311,6 +318,7 @@ public sealed class AppState
                 items.Add(it);
             }
 
+            if (Settings.Mappings.Count > 0) Stage("chk_mapped");
             // Programs the user mapped to a winget id by hand: compare with the newest version there.
             foreach (var (name, id) in Settings.Mappings.ToList())
             {
@@ -331,6 +339,7 @@ public sealed class AppState
                 items.Add(it);
             }
 
+            Stage("chk_icons");
             // Icons: only new programs are read, the rest come from memory.
             var oldIcons = IconsByKey;
             var icons = await Task.Run(() =>
@@ -434,13 +443,18 @@ public sealed class AppState
         CurrentPercent = -1;
         Raise();
 
-        var job = new Job { Items = items.Select(i => new JobItem { Id = i.Id, Name = i.Name, Source = i.Source, Install = i.Mapped }).ToList() };
+        var job = new Job { Items = items.Select(i => new JobItem
+        {
+            Id = i.Id, Name = i.Name, Source = i.Source, Install = i.Mapped,
+            Options = Settings.PackageOptions.TryGetValue(i.Id, out var o) ? o : new PackageOptions(),
+        }).ToList() };
 
         if (Updater.IsAdmin())
         {
             // Already elevated: install in-process, events come back to the UI thread.
             var sc = SynchronizationContext.Current;
-            _ = Task.Run(() => Updater.RunAsync(job.Items, e =>
+            job.DeleteShortcuts = Settings.DeleteNewShortcuts;
+            _ = Task.Run(() => Updater.RunAsync(job.Items, deleteShortcuts: job.DeleteShortcuts, report: e =>
             {
                 if (sc != null) sc.Post(_ => OnEvent(e), null); else OnEvent(e);
             }));
@@ -456,6 +470,7 @@ public sealed class AppState
         _progressPos = 0;
         _partial.Clear();
         job.ProgressFile = _progressFile;
+        job.DeleteShortcuts = Settings.DeleteNewShortcuts;
 
         _worker = Worker.StartElevated(job, _jobFile);
         if (_worker == null)
@@ -512,7 +527,13 @@ public sealed class AppState
     void OnEvent(JobEvent e)
     {
         if (_jobItems == null) return;
-        if (e.JobDone) { EndJob(); return; }
+        if (e.JobDone)
+        {
+            if (e.What == "x_shortcuts")
+                Journal.Add(new JournalEntry { Time = DateTime.Now, Name = Loc.T("j_desktop"), Method = "DSU", What = e.What, Arg = e.Arg, Ok = true });
+            EndJob();
+            return;
+        }
         var it = _jobItems.FirstOrDefault(i => Cmp.Equals(i.Id, e.Id));
         if (it == null) return;
         if (e.Phase.Length > 0)

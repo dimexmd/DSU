@@ -31,8 +31,13 @@ public static class Updater
         catch { return false; }
     }
 
-    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, CancellationToken ct = default)
+    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, bool deleteShortcuts = false, CancellationToken ct = default)
     {
+        var shortcutsBefore = deleteShortcuts ? DesktopShortcuts() : null;
+        // --ignore-security-hash only works after this admin-only winget setting is on
+        if (items.Any(i => i.Options.SkipHash))
+            await Winget.RunAsync("settings --enable InstallerHashOverride", TimeSpan.FromMinutes(1), ct);
+
         foreach (var it in items)
         {
             ct.ThrowIfCancellationRequested();
@@ -56,7 +61,7 @@ public static class Updater
 
                 // 2) Install.
                 var tracker = new ProgressTracker(it.Id, report);
-                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id) : Winget.UpgradeArgs(it.Id, it.Source), InstallTimeout, ct, tracker.OnSegment);
+                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, it.Options) : Winget.UpgradeArgs(it.Id, it.Source, it.Options), InstallTimeout, ct, tracker.OnSegment);
                 var (outcome, what, arg) = Winget.Explain(code, output);
 
                 if (outcome == Winget.Outcome.Ok)
@@ -82,7 +87,34 @@ public static class Updater
                 break;
             }
         }
-        report(new JobEvent { JobDone = true });
+        // Shortcuts the installers put on the desktop during these updates
+        var removed = new List<string>();
+        if (shortcutsBefore != null)
+            foreach (var f in DesktopShortcuts().Except(shortcutsBefore, StringComparer.OrdinalIgnoreCase))
+            {
+                try { File.Delete(f); removed.Add(Path.GetFileNameWithoutExtension(f)); } catch { }
+            }
+        report(new JobEvent { JobDone = true, What = removed.Count > 0 ? "x_shortcuts" : "", Arg = string.Join(", ", removed) });
+    }
+
+    static HashSet<string> DesktopShortcuts()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in new[]
+                 {
+                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                     Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+                 })
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                foreach (var f in Directory.EnumerateFiles(dir, "*.lnk")) set.Add(f);
+                foreach (var f in Directory.EnumerateFiles(dir, "*.url")) set.Add(f);
+            }
+            catch { }
+        }
+        return set;
     }
 
     /// <summary>Turns winget's redrawn progress bar into "download N%" / "install" events.</summary>

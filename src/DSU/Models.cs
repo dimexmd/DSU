@@ -67,6 +67,8 @@ public sealed class Job
 {
     public List<JobItem> Items { get; set; } = new();
     public string ProgressFile { get; set; } = "";
+    /// <summary>Delete desktop shortcuts that appear during the updates.</summary>
+    public bool DeleteShortcuts { get; set; }
 }
 
 public sealed class JobItem
@@ -76,4 +78,18 @@ public sealed class JobItem
     public string Source { get; set; } = "winget";
     /// <summary>true = "winget install --id" (mapped program), false = "winget upgrade".</summary>
     public bool Install { get; set; }
+    public PackageOptions Options { get; set; } = new();
+}
+
+/// <summary>Per-program install settings ("Параметры обновления").</summary>
+public sealed class PackageOptions
+{
+    /// <summary>"" = as winget decides, "machine" = for all users, "user" = for this user.</summary>
+    public string Scope { get; set; } = "";
+    /// <summary>Show the installer's own window instead of a silent install.</summary>
+    public bool Interactive { get; set; }
+    /// <summary>Install even if the file's hash differs from winget's record (less safe).</summary>
+    public bool SkipHash { get; set; }
+
+    public bool IsDefault => Scope == "" && !Interactive && !SkipHash;
 }

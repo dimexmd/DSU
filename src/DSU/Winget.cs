@@ -216,11 +216,20 @@ public static class Winget
             ?? urls.FirstOrDefault(u => Has(u.label, "publisher url", "издател", "editor")).url;
     }
 
-    public static string InstallArgs(string id) =>
-        $"install --id \"{id}\" --exact --source winget --silent --accept-package-agreements {Common}";
+    static string Flags(PackageOptions? o)
+    {
+        o ??= new PackageOptions();
+        var f = o.Interactive ? "--interactive" : "--silent";
+        if (o.Scope is "machine" or "user") f += " --scope " + o.Scope;
+        if (o.SkipHash) f += " --ignore-security-hash";
+        return f;
+    }
 
-    public static string UpgradeArgs(string id, string source) =>
-        $"upgrade --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} --silent --include-unknown --accept-package-agreements {Common}";
+    public static string InstallArgs(string id, PackageOptions? o = null) =>
+        $"install --id \"{id}\" --exact --source winget {Flags(o)} --accept-package-agreements {Common}";
+
+    public static string UpgradeArgs(string id, string source, PackageOptions? o = null) =>
+        $"upgrade --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} {Flags(o)} --include-unknown --accept-package-agreements {Common}";
 
     // ---- error explanation ---------------------------------------------------------------
 

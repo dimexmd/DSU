@@ -41,6 +41,8 @@ public sealed class MainForm : Form
     readonly Label _bannerText = new();
     readonly Button _bannerButton = new();
     readonly BufferedListView _list = new();
+    readonly Panel _listHost = new() { Dock = DockStyle.Fill };
+    readonly CheckOverlay _overlay = new() { Dock = DockStyle.Fill };
     readonly ContextMenuStrip _menu = new();
     readonly Panel _progress = new();
     readonly PictureBox _progIcon = new();
@@ -77,11 +79,13 @@ public sealed class MainForm : Form
         ApplyTexts();
         ShowView(View.Programs);
         _state.ProgressChanged += UpdateProgress;
+        _state.StageChanged += UpdateOverlay;
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _state.ProgressChanged -= UpdateProgress;
+        _state.StageChanged -= UpdateOverlay;
         base.OnFormClosed(e);
     }
 
@@ -429,7 +433,11 @@ public sealed class MainForm : Form
         var progGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
         // Dock: last added is placed first.
-        main.Controls.Add(_list);
+        // the list and, over it, the "checking…" overlay
+        _listHost.Controls.Add(_list);
+        _listHost.Controls.Add(_overlay);
+        _overlay.BringToFront();
+        main.Controls.Add(_listHost);
         main.Controls.Add(_settings);
         _about.Dock = DockStyle.Fill;
         _about.Visible = false;
@@ -506,6 +514,7 @@ public sealed class MainForm : Form
         _settings.Visible = v == View.Settings;
         _about.Visible = v == View.About;
         _list.Visible = !settings;
+        _listHost.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
         _search.Visible = v == View.Programs;
         _btnUpdateAll.Visible = v == View.Programs;
@@ -594,8 +603,26 @@ public sealed class MainForm : Form
         _btnUpdateAll.Enabled = !busy && _state.Actionable.Any();
 
         RefreshBanner();
-        RefreshList();
+        if (!(_state.Checking && _view == View.Programs)) RefreshList();   // frozen under the overlay while checking
         UpdateProgress();
+        UpdateOverlay();
+    }
+
+    /// <summary>While a check runs, the program list is covered with a dimmed picture and an animation.</summary>
+    void UpdateOverlay()
+    {
+        if (IsDisposed) return;
+        if (_state.Checking && _view == View.Programs && Visible && WindowState != FormWindowState.Minimized)
+        {
+            var step = _state.CheckStage.Length > 0 ? Loc.T(_state.CheckStage) + "…" : "";
+            if (_overlay.Visible) _overlay.SetStep(step);
+            else _overlay.Start(_list, Loc.T("chk_title"), step);
+        }
+        else if (_overlay.Visible)
+        {
+            _overlay.Stop();
+            RefreshList();
+        }
     }
 
     /// <summary>After an update batch: green/red line at the bottom with a "Журнал" button, for 15 seconds.</summary>
@@ -743,6 +770,7 @@ public sealed class MainForm : Form
                 {
                     var (status, color, dim) = StatusOf(pr);
                     var source = pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "" })
                     {
                         Tag = pr,
@@ -962,6 +990,16 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.F(fi.Skipped ? "menu_unskip" : "menu_skip", fi.Available), null,
                     (_, _) => { foreach (var i in items) _state.SetSkipped(i, !fi.Skipped); });
             _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
+            _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
+            {
+                var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();
+                using var dlg = new OptionsDialog(fi.Name, cur);
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (dlg.Result.IsDefault) _state.Settings.PackageOptions.Remove(fi.Id);
+                else _state.Settings.PackageOptions[fi.Id] = dlg.Result;
+                _state.Settings.Save();
+                RefreshList();
+            });
             bool self = fi.State == UpdState.SelfUpdating;
             _menu.Items.Add(Loc.T(self ? "menu_self_off" : "menu_self_on"), null,
                 (_, _) => { foreach (var i in items) _state.SetSelfUpdating(i, !self); });
@@ -1155,6 +1193,7 @@ public sealed class MainForm : Form
         p.Controls.Add(Check("set_notify", s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
         p.Controls.Add(Check("set_selfupd", s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
         p.Controls.Add(Check("set_testbuilds", s.TestBuilds, v => s.TestBuilds = v));
+        p.Controls.Add(Check("set_shortcuts", s.DeleteNewShortcuts, v => s.DeleteNewShortcuts = v));
 
         var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
         var selfBtn = new Button { Text = Loc.T("btn_self_check") };
