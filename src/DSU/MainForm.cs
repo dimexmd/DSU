@@ -1038,14 +1038,13 @@ public sealed class MainForm : Form
         {
             using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
                 e.Graphics.FillRectangle(bg, e.Bounds);
-            if (Checkable(cr))
-            {
-                var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
-                var pt = new Point(e.Bounds.X + (e.Bounds.Width - glyph.Width) / 2, e.Bounds.Y + (e.Bounds.Height - glyph.Height) / 2);
-                CheckBoxRenderer.DrawCheckBox(e.Graphics, pt, _unchecked.Contains(cr.Item!.Id)
-                    ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal
-                    : System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
-            }
+            // every row has a box; only rows with an update can be ticked, the rest are gray (disabled)
+            var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
+            var pt = new Point(e.Bounds.X + (e.Bounds.Width - glyph.Width) / 2, e.Bounds.Y + (e.Bounds.Height - glyph.Height) / 2);
+            var state = !Checkable(cr) ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedDisabled
+                : _unchecked.Contains(cr.Item!.Id) ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal
+                : System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal;
+            CheckBoxRenderer.DrawCheckBox(e.Graphics, pt, state);
             return;
         }
         string? webUrl = null;
