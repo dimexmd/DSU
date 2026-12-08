@@ -360,8 +360,9 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         int upd = _state.Items.Count(i => !i.Ignored && i.State != UpdState.SelfUpdating);
-        int unk = _state.Apps.Count(a => !a.Recognized);
-        int ign = _state.Items.Count(i => i.Ignored);
+        int unk = _state.Unknown.Count();
+        var hiddenApps = _state.Apps.Where(a => !a.Recognized && _state.IsAppIgnored(a)).ToList();
+        int ign = _state.Items.Count(i => i.Ignored) + hiddenApps.Count;
         SetNav(View.Updates, "nav_updates", upd);
         SetNav(View.All, "nav_all", _state.Apps.Count);
         SetNav(View.Unknown, "nav_unknown", unk);
@@ -505,10 +506,14 @@ public sealed class MainForm : Form
                     };
                     rows.Add(row);
                 }
+                if (_view == View.Ignored)
+                    foreach (var a in _state.Apps.Where(a => !a.Recognized && _state.IsAppIgnored(a) && Match(a.Name)))
+                        rows.Add(new ListViewItem(new[] { a.Name, a.Version, "", Loc.T("scope_" + a.Scope), Loc.T("x_hidden") })
+                            { Tag = a, ImageKey = ImageFor(a.Key, a.Name), ForeColor = Gray });
                 break;
             case View.All:
             case View.Unknown:
-                foreach (var a in _state.Apps.Where(a => (_view == View.All || !a.Recognized) && Match(a.Name)))
+                foreach (var a in (_view == View.All ? _state.Apps : _state.Unknown).Where(a => Match(a.Name)))
                     rows.Add(new ListViewItem(new[] { a.Name, a.Version, Loc.T("scope_" + a.Scope), a.Publisher }) { Tag = a, ImageKey = ImageFor(a.Key, a.Name) });
                 break;
             case View.Log:
@@ -681,12 +686,17 @@ public sealed class MainForm : Form
         }
         else if (sel[0].Tag is InstalledApp app)
         {
+            var apps = sel.Select(r => r.Tag).OfType<InstalledApp>().ToList();
+            if (_view == View.Unknown)
+                _menu.Items.Add(Loc.T("menu_hide"), null, (_, _) => _state.SetAppIgnored(apps, true));
+            else if (_view == View.Ignored)
+                _menu.Items.Add(Loc.T("menu_unignore"), null, (_, _) => _state.SetAppIgnored(apps, false));
             if (!string.IsNullOrEmpty(app.InstallLocation) && Directory.Exists(app.InstallLocation))
                 _menu.Items.Add(Loc.T("menu_open_folder"), null, (_, _) =>
                 {
                     try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{app.InstallLocation}\"")); } catch { }
                 });
-            else e.Cancel = true;
+            if (_menu.Items.Count == 0) e.Cancel = true;
         }
         else e.Cancel = true;
     }

@@ -71,6 +71,22 @@ public sealed class AppState
         Raise();
     }
 
+    public bool IsAppIgnored(InstalledApp a) => Settings.IgnoredApps.Contains(a.Name, Cmp);
+
+    /// <summary>Unrecognized programs that are not hidden.</summary>
+    public IEnumerable<InstalledApp> Unknown => Apps.Where(a => !a.Recognized && !IsAppIgnored(a));
+
+    public void SetAppIgnored(IEnumerable<InstalledApp> apps, bool on)
+    {
+        foreach (var a in apps)
+        {
+            Settings.IgnoredApps.RemoveAll(x => Cmp.Equals(x, a.Name));
+            if (on) Settings.IgnoredApps.Add(a.Name);
+        }
+        Settings.Save();
+        Raise();
+    }
+
     public void SetIgnored(UpdateItem it, bool on)
     {
         Settings.Ignored.RemoveAll(x => Cmp.Equals(x, it.Id));

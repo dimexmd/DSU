@@ -19,6 +19,8 @@ public sealed class Settings
     public List<string> PortableFolders { get; set; } = new();
     /// <summary>winget ids (or names for apps without id) the user chose to ignore.</summary>
     public List<string> Ignored { get; set; } = new();
+    /// <summary>Names of unrecognized programs hidden from "Не опознаны".</summary>
+    public List<string> IgnoredApps { get; set; } = new();
     /// <summary>Extra ids the user marked as "updates itself".</summary>
     public List<string> SelfUpdatingExtra { get; set; } = new();
     /// <summary>Built-in "updates itself" ids the user un-marked.</summary>
