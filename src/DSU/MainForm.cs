@@ -282,7 +282,7 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(0, 6, 0, 0),
+            Padding = new Padding(0, 0, 0, 0),   // gear sits in the very top-right corner
         };
         StyleButton(_btnUpdateAll, primary: true);
         StyleButton(_btnCheck, primary: false);
@@ -298,22 +298,31 @@ public sealed class MainForm : Form
         _btnUpdateAll.Click += async (_, _) => await UpdateItems(_state.Actionable.ToList());
         _btnCheck.Click += async (_, _) => await _tray.RunCheck();
         _btnLang.Click += (_, _) => SetLanguage(Loc.Lang == "ru" ? "ro" : "ru");
-        buttons.Controls.Add(_btnUpdateAll);
-        buttons.Controls.Add(_btnCheck);
-        buttons.Controls.Add(_btnLang);
+        // top right: gear, and the search box to its left (language is in Settings now)
         buttons.Controls.Add(_btnSettings);
+        _search.Width = 260;
+        _search.Margin = new Padding(0, 5, 8, 0);
+        buttons.Controls.Add(_search);
         header.Controls.Add(buttons);
         header.Controls.Add(_title);
         header.Controls.Add(_sub);
 
         // search
         _toolbar.Dock = DockStyle.Top;
-        _toolbar.Height = 40;
-        _search.Width = 320;
-        _search.Location = new Point(0, 6);
+        _toolbar.Height = 42;
         _search.TextChanged += (_, _) => RefreshList();
-        _toolbar.Controls.Add(_search);
-        var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Location = new Point(336, 3) };
+        // one row: filters on the left, "Проверить сейчас" + "Обновить все" on the right
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            WrapContents = false,
+        };
+        actions.Controls.Add(_btnUpdateAll);
+        actions.Controls.Add(_btnCheck);
+        _toolbar.Controls.Add(actions);
+        var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Location = new Point(0, 2) };
         foreach (var f in new[] { Filter.All, Filter.Updates, Filter.Unknown, Filter.Ignored })
         {
             var rb = new RadioButton
@@ -488,6 +497,7 @@ public sealed class MainForm : Form
         _about.Visible = v == View.About;
         _list.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
+        _search.Visible = v == View.Programs;
         _btnUpdateAll.Visible = v == View.Programs;
 
         _list.BeginUpdate();
