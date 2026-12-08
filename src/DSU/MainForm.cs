@@ -4,7 +4,8 @@ namespace DSU;
 
 public sealed class MainForm : Form
 {
-    enum View { Updates, All, Unknown, Ignored, Log, Settings }
+    enum View { Programs, Log, Settings }
+    enum Filter { All, Updates, Unknown, Ignored }
 
     static readonly Color Bg = Color.FromArgb(243, 244, 246);
     static readonly Color NavBg = Color.FromArgb(236, 238, 242);
@@ -18,7 +19,10 @@ public sealed class MainForm : Form
 
     readonly AppState _state;
     readonly TrayContext _tray;
-    View _view = View.Updates;
+    View _view = View.Programs;
+    Filter _filter = Filter.All;
+    readonly Dictionary<Filter, RadioButton> _filterButtons = new();
+    List<ProgramRow> _rows = new();
     bool _allowClose;
 
     readonly Panel _nav = new();
@@ -69,7 +73,7 @@ public sealed class MainForm : Form
 
         RestoreWindow();
         ApplyTexts();
-        ShowView(View.Updates);
+        ShowView(View.Programs);
         _state.ProgressChanged += UpdateProgress;
     }
 
@@ -192,7 +196,7 @@ public sealed class MainForm : Form
             Text = "DIMEX Software Updater",
             Font = new Font("Segoe UI Semibold", 10.5f),
             Dock = DockStyle.Top,
-            Height = 40,
+            Height = 52,
             Padding = new Padding(6, 0, 0, 0),
             TextAlign = ContentAlignment.MiddleLeft,
         };
@@ -203,7 +207,7 @@ public sealed class MainForm : Form
         _navFooter.Font = new Font("Segoe UI", 8.75f);
         _navFooter.Padding = new Padding(6, 0, 0, 0);
 
-        var views = new[] { View.Updates, View.All, View.Unknown, View.Ignored, View.Log };
+        var views = new[] { View.Programs, View.Log };
         // Docked Top controls stack in reverse order of adding.
         var settingsBtn = MakeNavButton(View.Settings);
         settingsBtn.Dock = DockStyle.Bottom;
@@ -275,6 +279,29 @@ public sealed class MainForm : Form
         _search.Location = new Point(0, 6);
         _search.TextChanged += (_, _) => RefreshList();
         _toolbar.Controls.Add(_search);
+        var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Location = new Point(336, 3) };
+        foreach (var f in new[] { Filter.All, Filter.Updates, Filter.Unknown, Filter.Ignored })
+        {
+            var rb = new RadioButton
+            {
+                Appearance = Appearance.Button,
+                FlatStyle = FlatStyle.Flat,
+                AutoSize = true,
+                MinimumSize = new Size(0, 30),
+                Padding = new Padding(8, 0, 8, 0),
+                Margin = new Padding(0, 0, 6, 0),
+                TextAlign = ContentAlignment.MiddleCenter,
+                BackColor = Color.White,
+                Cursor = Cursors.Hand,
+                Checked = f == _filter,
+            };
+            rb.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+            rb.FlatAppearance.CheckedBackColor = NavSel;
+            rb.CheckedChanged += (_, _) => { if (rb.Checked) { _filter = f; RefreshAll(); } };
+            _filterButtons[f] = rb;
+            filters.Controls.Add(rb);
+        }
+        _toolbar.Controls.Add(filters);
 
         // banner: progress / errors / new DSU version
         _banner.Dock = DockStyle.Top;
@@ -297,7 +324,7 @@ public sealed class MainForm : Form
         _list.HideSelection = false;
         _list.BorderStyle = BorderStyle.FixedSingle;
         _list.ContextMenuStrip = _menu;
-        _list.DoubleClick += async (_, _) => { if (_view == View.Updates) await UpdateItems(SelectedItems()); };
+        _list.DoubleClick += async (_, _) => { if (_view == View.Programs) await UpdateItems(SelectedItems()); };
         _list.ColumnWidthChanged += OnColumnWidthChanged;
         _list.ColumnClick += (_, e) => { if (e.Column != _btnColumn) SortBy(e.Column); };
         // "Обновить" button inside each row (last column), drawn by us.
@@ -309,7 +336,7 @@ public sealed class MainForm : Form
         {
             if (_btnColumn < 0 || e.Button != MouseButtons.Left) return;
             var hit = _list.HitTest(e.Location);
-            if (hit.Item?.Tag is UpdateItem it && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { Item: { } it } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn && CanUpdate(it))
                 await UpdateItems(new List<UpdateItem> { it });
         };
@@ -420,7 +447,7 @@ public sealed class MainForm : Form
         _settings.Visible = settings;
         _list.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
-        _btnUpdateAll.Visible = v == View.Updates;
+        _btnUpdateAll.Visible = v == View.Programs;
 
         _list.BeginUpdate();
         _list.Items.Clear();
@@ -430,20 +457,14 @@ public sealed class MainForm : Form
         _sortColumn = -1;
         switch (v)
         {
-            case View.Updates:
-            case View.Ignored:
-                AddCols(("col_name", 330), ("col_installed", 115), ("col_available", 115), ("col_source", 80), ("col_status", 260));
-                if (v == View.Updates) AddCols(("col_action", 112));
-                break;
-            case View.All:
-            case View.Unknown:
-                AddCols(("col_name", 380), ("col_installed", 140), ("col_scope", 150), ("col_publisher", 300));
+            case View.Programs:
+                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 250), ("col_source", 80), ("col_action", 112));
                 break;
             case View.Log:
                 AddCols(("col_name", 230), ("col_time", 130), ("col_method", 80), ("col_what", 460), ("col_result", 100));
                 break;
         }
-        _btnColumn = v == View.Updates ? 5 : -1;
+        _btnColumn = v == View.Programs ? 5 : -1;
         // the user's own widths for this view, if he changed them before
         if (_state.Settings.ColumnWidths.TryGetValue(v.ToString(), out var widths) && widths.Length == _list.Columns.Count)
             for (int i = 0; i < widths.Length; i++)
@@ -475,32 +496,30 @@ public sealed class MainForm : Form
     public void RefreshAll()
     {
         if (IsDisposed) return;
-        int upd = _state.Items.Count(i => !i.Ignored && i.State != UpdState.SelfUpdating);
-        int unk = _state.Unknown.Count();
-        var hiddenApps = _state.Apps.Where(a => !a.Recognized && _state.IsAppIgnored(a)).ToList();
-        int ign = _state.Items.Count(i => i.Ignored) + hiddenApps.Count;
-        SetNav(View.Updates, "nav_updates", upd);
-        SetNav(View.All, "nav_all", _state.Apps.Count);
-        SetNav(View.Unknown, "nav_unknown", unk);
-        SetNav(View.Ignored, "nav_ignored", ign);
+        _rows = _state.BuildRows();
+        int upd = _rows.Count(r => r.Status == RowStatus.Update);
+        int unk = _rows.Count(r => r.Status == RowStatus.Unknown);
+        int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
+        SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
         SetNav(View.Settings, "nav_settings", null);
+        _filterButtons[Filter.All].Text = Loc.F("flt_all", _rows.Count - ign);
+        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", upd);
+        _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", unk);
+        _filterButtons[Filter.Ignored].Text = Loc.F("flt_ignored", ign);
 
         _navFooter.Text = _state.NextCheck is { } n ? Loc.F("next_check", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm")) : "";
 
         _title.Text = _view switch
         {
-            View.Updates => upd > 0 ? Loc.F("hdr_updates_n", upd) : Loc.T("hdr_no_updates"),
-            View.All => Loc.F("hdr_all", _state.Apps.Count),
-            View.Unknown => Loc.F("hdr_unknown", unk),
-            View.Ignored => Loc.F("hdr_ignored", ign),
+            View.Programs => upd > 0 ? Loc.F("hdr_updates_n", upd) : Loc.T("hdr_no_updates"),
             View.Log => Loc.T("hdr_log"),
             _ => Loc.T("hdr_settings"),
         };
         _sub.Text = _view switch
         {
-            View.Unknown => Loc.T("sub_unknown"),
-            View.Ignored => Loc.T("sub_ignored"),
+            View.Programs when _filter == Filter.Unknown => Loc.T("sub_unknown"),
+            View.Programs when _filter == Filter.Ignored => Loc.T("sub_ignored"),
             View.Log => Loc.T("sub_log"),
             View.Settings => Loc.F("set_version", SelfUpdate.DisplayVersion),
             _ => _state.Checking ? Loc.T("sub_checking")
@@ -649,34 +668,29 @@ public sealed class MainForm : Form
         var rows = new List<ListViewItem>();
         switch (_view)
         {
-            case View.Updates:
-            case View.Ignored:
-                foreach (var it in _state.Items.Where(i => i.Ignored == (_view == View.Ignored) && Match(i.Name)))
+            case View.Programs:
+                IEnumerable<ProgramRow> list = _filter switch
                 {
-                    var status = it.State == UpdState.Available ? "" : Loc.T("st_" + it.State);
-                    if (it.Note.Length > 0 && it.State != UpdState.Waiting) status = it.State == UpdState.Failed ? it.Note : $"{status} — {it.Note}";
-                    if (it.State == UpdState.SelfUpdating) status = Loc.T("x_self_skip");
-                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status, "" }) { Tag = it, ImageKey = ImageFor(it.IconKey, it.Name) };
-                    row.ForeColor = it.State switch
+                    Filter.Updates => _rows.Where(r => r.Status == RowStatus.Update),
+                    Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
+                    Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
+                    _ => _rows.Where(r => r.Status != RowStatus.Ignored),
+                };
+                foreach (var pr in list.Where(x => Match(x.Name))
+                             .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var (status, color, dim) = StatusOf(pr);
+                    var source = pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "" })
                     {
-                        UpdState.Waiting or UpdState.Queued => Orange,
-                        UpdState.Running => Accent,
-                        UpdState.Failed => Red,
-                        UpdState.Done => Green,
-                        UpdState.SelfUpdating => Gray,
-                        _ => ForeColor,
+                        Tag = pr,
+                        ImageKey = ImageFor(pr.IconKey, pr.Name),
+                        UseItemStyleForSubItems = false,
                     };
+                    foreach (ListViewItem.ListViewSubItem sub in row.SubItems) sub.ForeColor = dim ? Gray : ForeColor;
+                    row.SubItems[3].ForeColor = color;
                     rows.Add(row);
                 }
-                if (_view == View.Ignored)
-                    foreach (var a in _state.Apps.Where(a => !a.Recognized && _state.IsAppIgnored(a) && Match(a.Name)))
-                        rows.Add(new ListViewItem(new[] { a.Name, a.Version, "", Loc.T("scope_" + a.Scope), Loc.T("x_hidden") })
-                            { Tag = a, ImageKey = ImageFor(a.Key, a.Name), ForeColor = Gray });
-                break;
-            case View.All:
-            case View.Unknown:
-                foreach (var a in (_view == View.All ? _state.Apps : _state.Unknown).Where(a => Match(a.Name)))
-                    rows.Add(new ListViewItem(new[] { a.Name, a.Version, Loc.T("scope_" + a.Scope), a.Publisher }) { Tag = a, ImageKey = ImageFor(a.Key, a.Name) });
                 break;
             case View.Log:
                 foreach (var j in Journal.Load())
@@ -736,16 +750,45 @@ public sealed class MainForm : Form
 
     static string KeyOf(object? tag) => tag switch
     {
-        UpdateItem u => u.Id,
-        InstalledApp a => a.Name + "|" + a.Version,
+        ProgramRow r => r.App?.Key ?? r.Item?.Id ?? r.Name,
         _ => "",
     };
+
+    /// <summary>Text and color of the "Статус" column; dim = the whole row in gray.</summary>
+    (string text, Color color, bool dim) StatusOf(ProgramRow r)
+    {
+        if (r.Status == RowStatus.Update && r.Item is { } it)
+        {
+            return it.State switch
+            {
+                UpdState.Available => ("↑ " + Loc.T("rs_update"), Accent, false),
+                UpdState.Queued => (Loc.T("st_Queued"), Orange, false),
+                UpdState.Waiting => (it.Note.Length > 0 ? it.Note : Loc.T("st_Waiting"), Orange, false),
+                UpdState.Running => (Loc.T("st_Running"), Accent, false),
+                UpdState.Failed => ("✗ " + (it.Note.Length > 0 ? it.Note : Loc.T("st_Failed")), Red, false),
+                UpdState.Done => ("✓ " + Loc.T("st_Done"), Green, false),
+                _ => ("", ForeColor, false),
+            };
+        }
+        return r.Status switch
+        {
+            RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
+            RowStatus.Unknown => (Loc.T("rs_unknown"), Orange, false),
+            RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
+            RowStatus.Game => (Loc.T("rs_game"), Gray, true),
+            RowStatus.Component => (Loc.T("rs_component"), Gray, true),
+            _ => (Loc.T("rs_ignored"), Gray, true),
+        };
+    }
+
+    List<ProgramRow> SelectedRows() =>
+        _list.SelectedItems.Cast<ListViewItem>().Select(r => r.Tag).OfType<ProgramRow>().ToList();
 
     HashSet<string> SelectedKeys() =>
         _list.SelectedItems.Cast<ListViewItem>().Select(r => KeyOf(r.Tag)).ToHashSet();
 
     List<UpdateItem> SelectedItems() =>
-        _list.SelectedItems.Cast<ListViewItem>().Select(r => r.Tag).OfType<UpdateItem>().ToList();
+        SelectedRows().Where(r => r.Status == RowStatus.Update && r.Item != null).Select(r => r.Item!).ToList();
 
     // ---- row button ----------------------------------------------------------------------
 
@@ -756,7 +799,7 @@ public sealed class MainForm : Form
 
     void DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
-        if (e.ColumnIndex != _btnColumn || e.Item?.Tag is not UpdateItem it)
+        if (e.ColumnIndex != _btnColumn || e.Item?.Tag is not ProgramRow { Status: RowStatus.Update, Item: { } it })
         {
             e.DrawDefault = true;
             return;
@@ -838,35 +881,69 @@ public sealed class MainForm : Form
         var sel = _list.SelectedItems.Cast<ListViewItem>().ToList();
         if (sel.Count == 0) { e.Cancel = true; return; }
 
-        if (sel[0].Tag is UpdateItem first)
+        var rowsSel = SelectedRows();
+        if (rowsSel.Count == 0) { e.Cancel = true; return; }
+        var first = rowsSel[0];
+        bool busy = _state.JobRunning || _state.Checking;
+
+        if (first.Item is { } fi)
         {
-            var items = SelectedItems();
-            bool busy = _state.JobRunning || _state.Checking;
-            if (!first.Ignored && first.State != UpdState.SelfUpdating)
+            var items = rowsSel.Where(r => r.Item != null).Select(r => r.Item!).ToList();
+            if (first.Status == RowStatus.Update)
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
-            _menu.Items.Add(Loc.T(first.Ignored ? "menu_unignore" : "menu_ignore"), null,
-                (_, _) => { foreach (var i in items) _state.SetIgnored(i, !first.Ignored); });
-            bool self = first.State == UpdState.SelfUpdating;
+            _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
+                (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
+            bool self = fi.State == UpdState.SelfUpdating;
             _menu.Items.Add(Loc.T(self ? "menu_self_off" : "menu_self_on"), null,
                 (_, _) => { foreach (var i in items) _state.SetSelfUpdating(i, !self); });
-            _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(Loc.T("menu_copy_id"), null, (_, _) => Clipboard.SetText(string.Join("\n", items.Select(i => i.Id))));
         }
-        else if (sel[0].Tag is InstalledApp app)
+        else if (first.App is { } app)
         {
-            var apps = sel.Select(r => r.Tag).OfType<InstalledApp>().ToList();
-            if (_view == View.Unknown)
-                _menu.Items.Add(Loc.T("menu_hide"), null, (_, _) => _state.SetAppIgnored(apps, true));
-            else if (_view == View.Ignored)
-                _menu.Items.Add(Loc.T("menu_unignore"), null, (_, _) => _state.SetAppIgnored(apps, false));
-            if (!string.IsNullOrEmpty(app.InstallLocation) && Directory.Exists(app.InstallLocation))
-                _menu.Items.Add(Loc.T("menu_open_folder"), null, (_, _) =>
-                {
-                    try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{app.InstallLocation}\"")); } catch { }
-                });
-            if (_menu.Items.Count == 0) e.Cancel = true;
+            var apps = rowsSel.Where(r => r.Item == null && r.App != null).Select(r => r.App!).ToList();
+            bool ignored = first.Status == RowStatus.Ignored;
+            _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
+            if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store)
+                _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
         }
-        else e.Cancel = true;
+
+        var a0 = first.App;
+        if (a0 != null && _state.Settings.Mappings.TryGetValue(a0.Name, out var mappedId))
+            _menu.Items.Add(Loc.F("menu_unmap", mappedId), null, async (_, _) =>
+            {
+                _state.SetMapping(a0, null);
+                await _tray.RunCheck();
+            }).Enabled = !busy;
+        if (a0 != null && !string.IsNullOrEmpty(a0.InstallLocation) && Directory.Exists(a0.InstallLocation))
+            _menu.Items.Add(Loc.T("menu_open_folder"), null, (_, _) =>
+            {
+                try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{a0.InstallLocation}\"")); } catch { }
+            });
+        if (_menu.Items.Count == 0) e.Cancel = true;
+    }
+
+    /// <summary>"Найти в winget…": search by name, let the user pick the package, then check it.</summary>
+    async Task FindInWinget(InstalledApp app)
+    {
+        var query = Classifier.SearchName(app.Name);
+        UseWaitCursor = true;
+        _sub.Text = Loc.F("map_searching", query);
+        List<WingetEntry> found;
+        try { found = await Winget.SearchAsync(query); }
+        catch { found = new(); }
+        finally { UseWaitCursor = false; RefreshAll(); }
+
+        if (found.Count == 0)
+        {
+            MessageBox.Show(this, Loc.F("map_none", query), Loc.T("map_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new MapDialog(app, found);
+        if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedId != null)
+        {
+            _state.SetMapping(app, dlg.SelectedId);
+            await _tray.RunCheck();
+        }
     }
 
     bool _selfUpdating;

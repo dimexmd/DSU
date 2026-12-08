@@ -38,8 +38,10 @@ public sealed class UpdateItem
     public UpdState State { get; set; }
     public string Note { get; set; } = "";
     public bool Ignored { get; set; }
-    /// <summary>Key of the matching installed program (for its icon).</summary>
+    /// <summary>Key of the matching installed program (its icon and its row in the list).</summary>
     public string? IconKey { get; set; }
+    /// <summary>Found by the user's mapping (winget didn't link it itself): installed with "winget install".</summary>
+    public bool Mapped { get; set; }
 }
 
 /// <summary>One progress line written by the update worker.</summary>
@@ -68,4 +70,6 @@ public sealed class JobItem
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Source { get; set; } = "winget";
+    /// <summary>true = "winget install --id" (mapped program), false = "winget upgrade".</summary>
+    public bool Install { get; set; }
 }

@@ -27,7 +27,8 @@ public sealed class TrayContext : ApplicationContext
         _iconBadge = MakeBadgeIcon(_icon);
 
         _tray = new NotifyIcon { Icon = _icon, Visible = true, Text = Loc.T("app_title") };
-        _tray.DoubleClick += (_, _) => ShowForm();
+        // one left click opens the window (right click = menu)
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowForm(); };
         _tray.BalloonTipClicked += (_, _) => ShowForm();
         BuildMenu();
 

@@ -1,0 +1,97 @@
+using System.Text.RegularExpressions;
+
+namespace DSU;
+
+public enum RowStatus
+{
+    Update,        // an update is available (or being installed / failed)
+    Latest,        // winget knows it and there is nothing newer
+    Unknown,       // no source knows it
+    SelfUpdating,  // updates itself (browser, Office, antivirus…)
+    Game,          // updated by Steam / a game launcher
+    Component,     // driver, runtime part, Windows update…
+    Ignored,       // hidden by the user
+}
+
+/// <summary>One line of the "Программы" list: an installed program and/or its update.</summary>
+public sealed class ProgramRow
+{
+    public string Name { get; init; } = "";
+    public InstalledApp? App { get; init; }
+    public UpdateItem? Item { get; init; }
+    public RowStatus Status { get; init; }
+    public string Installed => Item?.Current is { Length: > 0 } c ? c : App?.Version ?? "";
+    public string Available => Item?.Available ?? "";
+    public string? IconKey => Item?.IconKey ?? App?.Key;
+
+    /// <summary>Order in the list: updates first, then the rest by importance.</summary>
+    public int SortGroup => Status switch
+    {
+        RowStatus.Update => 0,
+        RowStatus.Latest => 1,
+        RowStatus.Unknown => 2,
+        RowStatus.SelfUpdating or RowStatus.Game => 3,
+        RowStatus.Component => 4,
+        _ => 5,
+    };
+}
+
+/// <summary>Sorts programs that winget doesn't know into components, games and self-updating apps.</summary>
+public static class Classifier
+{
+    static readonly Regex ComponentName = new(
+        @"driver|драйвер|redistributable|\bruntime\b|\bSDK\b|^update for|\(KB\d+\)|maintenance service|health tools|" +
+        @"health check|проверка работоспособности|management engine|localdb|management objects|clr types|" +
+        @"\bopenssl\b|winpcap|npcap|plugin service|download assistant|silverlight|usb adapter|" +
+        @"visual c\+\+|\bvcredist\b|language pack|языковой пакет|\bhelper\b|\bservice pack\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    static readonly string[] SelfUpdatingNames =
+    {
+        "Google Chrome", "Microsoft Edge", "Mozilla Firefox", "Firefox", "Microsoft Office", "Microsoft 365",
+        "Microsoft Word", "Microsoft Excel", "Microsoft PowerPoint", "Microsoft Outlook", "Microsoft Teams",
+        "Microsoft OneDrive", "Bitdefender", "Kaspersky", "ESET", "Avast", "AVG", "Malwarebytes",
+        "Steam", "Epic Games Launcher", "Discord", "Spotify", "Telegram", "Viber", "Zoom", "Opera", "Brave",
+        "Claude", "Yandex", "Яндекс",
+    };
+
+    static readonly string[] GameFolders =
+    {
+        @"\steamapps\", @"\Epic Games\", @"\Ubisoft Game Launcher\", @"\EA Games\", @"\Origin Games\",
+        @"\GOG Galaxy\Games\", @"\Rockstar Games\", @"\Battle.net\",
+    };
+
+    public static bool IsComponent(InstalledApp a) => ComponentName.IsMatch(a.Name);
+
+    public static bool IsSelfUpdatingName(string name) =>
+        SelfUpdatingNames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsGame(InstalledApp a) =>
+        (a.InstallLocation is { } loc && GameFolders.Any(g => loc.Contains(g, StringComparison.OrdinalIgnoreCase))) ||
+        a.Publisher.Equals("Valve", StringComparison.OrdinalIgnoreCase) ||
+        a.Publisher.Contains("Konami", StringComparison.OrdinalIgnoreCase) ||
+        a.Publisher.Equals("SCS Software", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Name without a trailing version, for searching winget: "WinSCP 6.7.1" → "WinSCP".</summary>
+    public static string SearchName(string name)
+    {
+        var s = Regex.Replace(name, @"\s*[\(\[].*?[\)\]]", "");
+        s = Regex.Replace(s, @"[,\s]+(версия|version|v)?\s*\d+(\.\d+)+.*$", "", RegexOptions.IgnoreCase);
+        s = s.Replace("®", "").Replace("™", "").Trim(' ', '-', ',', '_');
+        return s.Length >= 2 ? s : name;
+    }
+
+    /// <summary>Compares dotted versions number by number ("1.10" > "1.9"). Returns &gt;0 when a is newer.</summary>
+    public static int CompareVersions(string a, string b)
+    {
+        static List<long> Parts(string v) =>
+            Regex.Matches(v, @"\d+").Select(m => long.TryParse(m.Value, out var n) ? n : 0).ToList();
+        var x = Parts(a); var y = Parts(b);
+        for (int i = 0; i < Math.Max(x.Count, y.Count); i++)
+        {
+            long p = i < x.Count ? x[i] : 0, q = i < y.Count ? y[i] : 0;
+            if (p != q) return p.CompareTo(q);
+        }
+        return 0;
+    }
+}

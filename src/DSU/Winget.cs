@@ -183,6 +183,28 @@ public static class Winget
         return res;
     }
 
+    /// <summary>Search by name: Name, Id, Version of the best matches.</summary>
+    public static async Task<List<WingetEntry>> SearchAsync(string name, CancellationToken ct = default)
+    {
+        var (_, output) = await RunAsync($"search --name \"{name.Replace("\"", "")}\" --source winget {Common}", TimeSpan.FromMinutes(2), ct);
+        return ParseTable(output).Select(e => new WingetEntry { Name = e.Name, Id = e.Id, Version = e.Version, Source = "winget" })
+            .Where(e => !e.Id.EndsWith('…')).Take(15).ToList();
+    }
+
+    static readonly Regex ShowVersion = new(@"^\s*(?:Version|Версия|Versiune)\s*:\s*(\S+)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+
+    /// <summary>Newest version of a package in winget, or null.</summary>
+    public static async Task<string?> LatestVersionAsync(string id, CancellationToken ct = default)
+    {
+        var (code, output) = await RunAsync($"show --id \"{id}\" --exact --source winget {Common}", TimeSpan.FromMinutes(2), ct);
+        if (code != 0) return null;
+        var m = ShowVersion.Match(output);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    public static string InstallArgs(string id) =>
+        $"install --id \"{id}\" --exact --source winget --silent --accept-package-agreements {Common}";
+
     public static string UpgradeArgs(string id, string source) =>
         $"upgrade --id \"{id}\" --exact --source {(string.IsNullOrEmpty(source) ? "winget" : source)} --silent --include-unknown --accept-package-agreements {Common}";
 

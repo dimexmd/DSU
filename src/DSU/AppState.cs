@@ -98,6 +98,46 @@ public sealed class AppState
         Raise();
     }
 
+    // ---- the "Программы" list -------------------------------------------------------------
+
+    /// <summary>Every installed program with its status; updates are joined to their program.</summary>
+    public List<ProgramRow> BuildRows()
+    {
+        var rows = new List<ProgramRow>();
+        var used = new HashSet<string>();
+        var byKey = Apps.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
+        foreach (var it in Items)
+        {
+            InstalledApp? app = it.IconKey != null && byKey.TryGetValue(it.IconKey, out var a0) ? a0 : null;
+            if (app != null) used.Add(app.Key);
+            var st = it.Ignored ? RowStatus.Ignored
+                : it.State == UpdState.SelfUpdating ? RowStatus.SelfUpdating
+                : RowStatus.Update;
+            rows.Add(new ProgramRow { Name = app?.Name ?? it.Name, App = app, Item = it, Status = st });
+        }
+        foreach (var a in Apps)
+        {
+            if (!used.Add(a.Key)) continue;
+            RowStatus st =
+                IsAppIgnored(a) ? RowStatus.Ignored
+                : a.Recognized || Settings.Mappings.ContainsKey(a.Name) ? RowStatus.Latest
+                : Classifier.IsComponent(a) ? RowStatus.Component
+                : Classifier.IsGame(a) ? RowStatus.Game
+                : Classifier.IsSelfUpdatingName(a.Name) ? RowStatus.SelfUpdating
+                : RowStatus.Unknown;
+            rows.Add(new ProgramRow { Name = a.Name, App = a, Status = st });
+        }
+        return rows;
+    }
+
+    public void SetMapping(InstalledApp a, string? id)
+    {
+        Settings.Mappings.Remove(a.Name);
+        if (id != null) Settings.Mappings[a.Name] = id;
+        Settings.Save();
+        Raise();
+    }
+
     // ---- cache ----------------------------------------------------------------------------
 
     sealed class Cache
@@ -258,6 +298,25 @@ public sealed class AppState
                 items.Add(it);
             }
 
+            // Programs the user mapped to a winget id by hand: compare with the newest version there.
+            foreach (var (name, id) in Settings.Mappings.ToList())
+            {
+                var app = apps.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (app == null || app.Recognized || items.Any(i => Cmp.Equals(i.Id, id))) continue;
+                var latest = await Winget.LatestVersionAsync(id, ct);
+                if (latest == null || Classifier.CompareVersions(latest, app.Version) <= 0) continue;
+                var it = new UpdateItem
+                {
+                    Name = app.Name, Id = id, Current = app.Version, Available = latest, Source = "winget",
+                    Mapped = true, IconKey = app.Key,
+                    State = IsSelfUpdating(id) ? UpdState.SelfUpdating : UpdState.Available,
+                    Ignored = Settings.Ignored.Contains(id, Cmp),
+                };
+                if (prev.TryGetValue(id, out var p) && p.State == UpdState.Failed && p.Available == latest)
+                { it.State = UpdState.Failed; it.Note = p.Note; }
+                items.Add(it);
+            }
+
             // Icons: only new programs are read, the rest come from memory.
             var oldIcons = IconsByKey;
             var icons = await Task.Run(() =>
@@ -271,7 +330,7 @@ public sealed class AppState
                 return d;
             });
             foreach (var it in items)
-                it.IconKey = apps.FirstOrDefault(a => icons.ContainsKey(a.Key) && Scanner.SameApp(a.Name, it.Name))?.Key;
+                it.IconKey ??= apps.FirstOrDefault(a => Scanner.SameApp(a.Name, it.Name))?.Key;
             // Old bitmaps are not disposed here: the window may still be showing one (progress panel).
             IconsByKey = icons;
             IconsVersion++;
@@ -361,7 +420,7 @@ public sealed class AppState
         CurrentPercent = -1;
         Raise();
 
-        var job = new Job { Items = items.Select(i => new JobItem { Id = i.Id, Name = i.Name, Source = i.Source }).ToList() };
+        var job = new Job { Items = items.Select(i => new JobItem { Id = i.Id, Name = i.Name, Source = i.Source, Install = i.Mapped }).ToList() };
 
         if (Updater.IsAdmin())
         {
