@@ -43,6 +43,8 @@ public sealed class AppState
     public string CurrentPhase { get; private set; } = "";
     public int CurrentPercent { get; private set; } = -1;
     public event Action<List<UpdateItem>>? NewUpdatesFound;
+    /// <summary>An update batch ended: what was updated and what failed.</summary>
+    public event Action<List<UpdateItem>, List<UpdateItem>>? JobFinished;
 
     readonly HashSet<string> _notified = new(Cmp);
 
@@ -487,7 +489,11 @@ public sealed class AppState
         try { if (_jobFile != null) File.Delete(_jobFile); } catch { }
         try { if (_progressFile != null) File.Delete(_progressFile); } catch { }
         _jobFile = _progressFile = null;
+        var finished = _jobItems ?? new List<UpdateItem>();
         _jobItems = null;
+        JobFinished?.Invoke(
+            finished.Where(i => i.State == UpdState.Done).ToList(),
+            finished.Where(i => i.State == UpdState.Failed).ToList());
         Current = null;
         CurrentPhase = "";
         ProgressChanged?.Invoke();

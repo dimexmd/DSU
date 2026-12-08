@@ -33,6 +33,7 @@ public sealed class TrayContext : ApplicationContext
 
         _state.Changed += OnChanged;
         _state.NewUpdatesFound += OnNewUpdates;
+        _state.JobFinished += OnJobFinished;
 
         // A second DSU.exe launch signals this event: show the window.
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
@@ -125,6 +126,27 @@ public sealed class TrayContext : ApplicationContext
         var names = string.Join(", ", fresh.Take(4).Select(i => i.Name));
         if (fresh.Count > 4) names += " " + Loc.F("notify_more", fresh.Count - 4);
         _tray.ShowBalloonTip(8000, Loc.F("notify_title", fresh.Count), names, ToolTipIcon.Info);
+    }
+
+    /// <summary>Result of an update: in the window (bottom panel) and, if the window isn't in front, as a notification.</summary>
+    void OnJobFinished(List<UpdateItem> done, List<UpdateItem> failed)
+    {
+        if (done.Count + failed.Count == 0) return;
+        var (title, text) = ResultText(done, failed);
+        _form?.ShowJobResult(done, failed, text);
+        bool watching = _form != null && _form.Visible && Form.ActiveForm == _form;
+        if (!watching)
+            _tray.ShowBalloonTip(8000, title, text, failed.Count > 0 ? ToolTipIcon.Warning : ToolTipIcon.Info);
+    }
+
+    public static (string title, string text) ResultText(List<UpdateItem> done, List<UpdateItem> failed)
+    {
+        if (done.Count == 1 && failed.Count == 0)
+            return (Loc.T("done_title"), Loc.F("done_one", done[0].Name, done[0].Available));
+        if (failed.Count == 1 && done.Count == 0)
+            return (Loc.T("fail_title"), Loc.F("fail_one", failed[0].Name, failed[0].Note));
+        return (Loc.T(failed.Count > 0 && done.Count == 0 ? "fail_title" : "done_title"),
+                Loc.F("done_many", done.Count, failed.Count));
     }
 
     void ShowForm()

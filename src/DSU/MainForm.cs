@@ -40,6 +40,9 @@ public sealed class MainForm : Form
     readonly PictureBox _progIcon = new();
     readonly Label _progText = new();
     readonly ProgressBar _progBar = new();
+    readonly Button _progLogButton = new();
+    System.Windows.Forms.Timer? _resultTimer;
+    bool _showingResult;
     readonly Dictionary<string, Bitmap> _tiles = new();
     static string? _wingetStatus;
     Label? _wgLabel;
@@ -337,6 +340,11 @@ public sealed class MainForm : Form
         progRight.Controls.Add(_progBar);
         progRight.Controls.Add(_progText);
         _progress.Controls.Add(progRight);
+        StyleButton(_progLogButton, primary: false);
+        _progLogButton.Dock = DockStyle.Right;
+        _progLogButton.Visible = false;
+        _progLogButton.Click += (_, _) => { HideResult(); ShowView(View.Log); };
+        _progress.Controls.Add(_progLogButton);
         _progress.Controls.Add(_progIcon);
         var progGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
@@ -509,10 +517,56 @@ public sealed class MainForm : Form
         UpdateProgress();
     }
 
+    /// <summary>After an update batch: green/red line at the bottom with a "Журнал" button, for 15 seconds.</summary>
+    public void ShowJobResult(List<UpdateItem> done, List<UpdateItem> failed, string text)
+    {
+        if (IsDisposed) return;
+        _showingResult = true;
+        _progress.Visible = true;
+        _progBar.Visible = false;
+        _progLogButton.Text = Loc.T("btn_log");
+        _progLogButton.Visible = true;
+        _progText.Text = (failed.Count > 0 ? "✗  " : "✓  ") + text;
+        _progText.ForeColor = failed.Count > 0 ? Red : Green;
+        _progText.Height = LogicalToDeviceUnits(32);
+        _progText.TextAlign = ContentAlignment.MiddleLeft;
+        var single = done.Count + failed.Count == 1 ? done.Concat(failed).First() : null;
+        Image? img = Icon?.ToBitmap();
+        if (single != null)
+        {
+            if (single.IconKey != null && _state.IconsByKey.TryGetValue(single.IconKey, out var b)) img = b;
+            else
+            {
+                if (!_tiles.TryGetValue(single.Name, out var t)) _tiles[single.Name] = t = Icons.Tile(single.Name);
+                img = t;
+            }
+        }
+        _progIcon.Image = img;
+        _resultTimer?.Dispose();
+        _resultTimer = new System.Windows.Forms.Timer { Interval = 15000 };
+        _resultTimer.Tick += (_, _) => HideResult();
+        _resultTimer.Start();
+    }
+
+    void HideResult()
+    {
+        _resultTimer?.Dispose();
+        _resultTimer = null;
+        if (!_showingResult) return;
+        _showingResult = false;
+        _progBar.Visible = true;
+        _progLogButton.Visible = false;
+        _progText.ForeColor = ForeColor;
+        _progText.Height = LogicalToDeviceUnits(22);
+        UpdateProgress();
+    }
+
     void UpdateProgress()
     {
         if (IsDisposed || _selfUpdating) return;
         bool on = _state.JobRunning;
+        if (on && _showingResult) HideResult();
+        if (_showingResult) return;
         _progress.Visible = on;
         if (!on)
         {

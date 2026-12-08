@@ -147,6 +147,12 @@ public static class Loc
         ["self_downloading"] = ("Обновление DSU до {0}: скачивание {1}%", "Actualizare DSU la {0}: descărcare {1}%"),
         ["self_restarting"] = ("DSU {0} скачан — перезапуск…", "DSU {0} descărcat — repornire…"),
         ["self_updated"] = ("DSU обновлён до версии {0}", "DSU a fost actualizat la versiunea {0}"),
+        ["done_one"] = ("{0} обновлён до {1}", "{0} a fost actualizat la {1}"),
+        ["fail_one"] = ("{0} не обновился: {1}", "{0} nu s-a actualizat: {1}"),
+        ["done_many"] = ("Готово: обновлено {0}, с ошибкой {1}", "Gata: actualizate {0}, cu eroare {1}"),
+        ["done_title"] = ("Обновление завершено", "Actualizare terminată"),
+        ["fail_title"] = ("Обновление не удалось", "Actualizarea a eșuat"),
+        ["btn_log"] = ("Журнал", "Jurnal"),
         ["self_fail"] = ("Не удалось обновить DSU: {0}", "Nu s-a putut actualiza DSU: {0}"),
 
         ["job_running"] = ("Обновление {0} из {1}", "Actualizare {0} din {1}"),
