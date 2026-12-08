@@ -14,6 +14,8 @@ public sealed class Settings
     /// <summary>Window position/size (x, y, width, height) and whether it was maximized.</summary>
     public int[]? WindowBounds { get; set; }
     public bool WindowMaximized { get; set; }
+    /// <summary>Column widths per list view, in logical (96 dpi) pixels.</summary>
+    public Dictionary<string, int[]> ColumnWidths { get; set; } = new();
     public bool CheckSelfUpdate { get; set; } = true;
     /// <summary>Also take test builds (GitHub pre-releases) when DSU updates itself.</summary>
     public bool TestBuilds { get; set; } = true;

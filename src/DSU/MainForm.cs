@@ -121,6 +121,7 @@ public sealed class MainForm : Form
     public void SaveWindow()
     {
         var s = _state.Settings;
+        _columnsDirty = false;
         var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         s.WindowBounds = new[] { b.X, b.Y, b.Width, b.Height };
         s.WindowMaximized = WindowState == FormWindowState.Maximized ||
@@ -294,6 +295,7 @@ public sealed class MainForm : Form
         _list.BorderStyle = BorderStyle.FixedSingle;
         _list.ContextMenuStrip = _menu;
         _list.DoubleClick += async (_, _) => { if (_view == View.Updates) await UpdateItems(SelectedItems()); };
+        _list.ColumnWidthChanged += OnColumnWidthChanged;
         _list.ColumnClick += (_, e) => { if (e.Column != _btnColumn) SortBy(e.Column); };
         // "Обновить" button inside each row (last column), drawn by us.
         _list.OwnerDraw = true;
@@ -398,6 +400,7 @@ public sealed class MainForm : Form
 
     void ShowView(View v)
     {
+        if (_columnsDirty) { _columnsDirty = false; _state.Settings.Save(); }
         _view = v;
         foreach (var (k, b) in _navButtons)
         {
@@ -413,6 +416,7 @@ public sealed class MainForm : Form
 
         _list.BeginUpdate();
         _list.Items.Clear();
+        _applyingCols = true;
         _list.Columns.Clear();
         _list.ListViewItemSorter = null;
         _sortColumn = -1;
@@ -432,13 +436,32 @@ public sealed class MainForm : Form
                 break;
         }
         _btnColumn = v == View.Updates ? 5 : -1;
+        // the user's own widths for this view, if he changed them before
+        if (_state.Settings.ColumnWidths.TryGetValue(v.ToString(), out var widths) && widths.Length == _list.Columns.Count)
+            for (int i = 0; i < widths.Length; i++)
+                _list.Columns[i].Width = LogicalToDeviceUnits(Math.Max(30, widths[i]));
+        _applyingCols = false;
         _list.EndUpdate();
         RefreshAll();
     }
 
+    bool _applyingCols;
+
+    /// <summary>Remembers widths when the user drags a column border (saved with the window).</summary>
+    void OnColumnWidthChanged(object? sender, ColumnWidthChangedEventArgs e)
+    {
+        if (_applyingCols || _view == View.Settings || _list.Columns.Count == 0) return;
+        float k = DeviceDpi / 96f;
+        _state.Settings.ColumnWidths[_view.ToString()] =
+            _list.Columns.Cast<ColumnHeader>().Select(c => (int)Math.Round(c.Width / k)).ToArray();
+        _columnsDirty = true;
+    }
+
+    bool _columnsDirty;
+
     void AddCols(params (string key, int width)[] cols)
     {
-        foreach (var (key, w) in cols) _list.Columns.Add(Loc.T(key), w);
+        foreach (var (key, w) in cols) _list.Columns.Add(Loc.T(key), LogicalToDeviceUnits(w));
     }
 
     public void RefreshAll()
