@@ -91,6 +91,8 @@ public sealed class MainForm : Form
         Controls.Add(_nav);
 
         RestoreWindow();
+        foreach (var n in _state.Settings.HiddenStatuses)
+            if (Enum.TryParse<RowStatus>(n, out var st)) _hiddenStatuses.Add(st);
         ApplyTexts();
         ShowView(View.Programs);
         _state.ProgressChanged += UpdateProgress;
@@ -433,7 +435,23 @@ public sealed class MainForm : Form
         };
         // "Обновить" button inside each row (last column), drawn by us.
         _list.OwnerDraw = true;
-        _list.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        _list.DrawColumnHeader += (_, e) =>
+        {
+            if (_view != View.Programs || e.ColumnIndex != 3) { e.DrawDefault = true; return; }
+            // "Статус" + filter triangle at the right edge (blue when a filter is on)
+            e.DrawBackground();
+            var g = e.Graphics;
+            var tr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(6), e.Bounds.Y, e.Bounds.Width - LogicalToDeviceUnits(30), e.Bounds.Height);
+            TextRenderer.DrawText(g, e.Header?.Text ?? "", _list.Font, tr, SystemColors.ControlText,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            bool on = _hiddenStatuses.Count > 0;
+            // a real drawn triangle, bigger than a text arrow
+            int w = LogicalToDeviceUnits(11), h = LogicalToDeviceUnits(7);
+            int x = e.Bounds.Right - LogicalToDeviceUnits(10) - w, y = e.Bounds.Y + (e.Bounds.Height - h) / 2;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var tri = new SolidBrush(on ? Accent : Color.FromArgb(120, 125, 135));
+            g.FillPolygon(tri, new[] { new Point(x, y), new Point(x + w, y), new Point(x + w / 2, y + h) });
+        };
         _list.DrawItem += (_, _) => { };
         _list.DrawSubItem += DrawSubItem;
         _list.MouseClick += async (_, e) =>
@@ -567,7 +585,6 @@ public sealed class MainForm : Form
         {
             _filter = Filter.All;
             _filterButtons[Filter.All].Checked = true;
-            _hiddenStatuses.Clear();
         }
         if (_columnsDirty) { _columnsDirty = false; _state.Settings.Save(); }
         _view = v;
@@ -677,13 +694,23 @@ public sealed class MainForm : Form
         if (!(_state.Checking && _view == View.Programs)) RefreshList();   // frozen under the overlay while checking
         UpdateProgress();
         UpdateOverlay();
-        if (_view == View.Programs && _list.Columns.Count > 3)
-            _list.Columns[3].Text = Loc.T("col_status") + (_hiddenStatuses.Count > 0 ? "  ▼ " + Loc.T("flt_on") : "  ▾");
+        if (_view == View.Programs && _list.Columns.Count > 3) InvalidateHeader();
     }
 
     // ---- status filter (click on the "Статус" header) ---------------------------------------
 
     readonly HashSet<RowStatus> _hiddenStatuses = new();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool InvalidateRect(IntPtr hWnd, IntPtr rect, bool erase);
+
+    /// <summary>The column header is its own window: repaint it so the filter triangle updates.</summary>
+    void InvalidateHeader()
+    {
+        if (!_list.IsHandleCreated) return;
+        var header = SendMessage(_list.Handle, 0x101F /* LVM_GETHEADER */, IntPtr.Zero, IntPtr.Zero);
+        if (header != IntPtr.Zero) InvalidateRect(header, IntPtr.Zero, true);
+    }
 
     static readonly (RowStatus st, string key)[] StatusChoices =
     {
@@ -696,10 +723,23 @@ public sealed class MainForm : Form
     /// <summary>Skipped versions count as "Игнорируется" in this filter, like in the tabs.</summary>
     static RowStatus StatusGroup(ProgramRow r) => r.Status;
 
+    void SaveStatusFilter()
+    {
+        _state.Settings.HiddenStatuses = _hiddenStatuses.Select(x => x.ToString()).ToList();
+        _state.Settings.Save();
+    }
+
     void ShowStatusFilter()
     {
         var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
-        var counts = _rows.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
+        IEnumerable<ProgramRow> tab = _filter switch
+        {
+            Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate),
+            Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
+            Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
+            _ => _rows.Where(r => r.Status != RowStatus.Ignored),
+        };
+        var counts = tab.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
         foreach (var (st, key) in StatusChoices)
         {
             if (!counts.TryGetValue(st, out var n)) continue;   // only statuses that exist in the list
@@ -707,8 +747,9 @@ public sealed class MainForm : Form
             it.CheckedChanged += (_, _) =>
             {
                 if (it.Checked) _hiddenStatuses.Remove(st); else _hiddenStatuses.Add(st);
+                SaveStatusFilter();
                 RefreshList();
-                _list.Columns[3].Text = Loc.T("col_status") + (_hiddenStatuses.Count > 0 ? "  ▼ " + Loc.T("flt_on") : "  ▾");
+                InvalidateHeader();
             };
             menu.Items.Add(it);
         }
@@ -717,6 +758,7 @@ public sealed class MainForm : Form
         {
             _hiddenStatuses.Clear();
             foreach (var mi in menu.Items.OfType<ToolStripMenuItem>()) if (mi.CheckOnClick) mi.Checked = true;
+            SaveStatusFilter();
         });
         menu.Items.Add(Loc.T("flt_hide_all"), null, (_, _) =>
         {
