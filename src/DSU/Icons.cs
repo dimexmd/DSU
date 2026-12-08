@@ -8,6 +8,24 @@ public static class Icons
 {
     public const int Size = 32;
 
+    static Image? _logo;
+
+    /// <summary>DIMEX's round logo (embedded in the exe).</summary>
+    public static Image? Logo
+    {
+        get
+        {
+            if (_logo != null) return _logo;
+            try
+            {
+                using var s = typeof(Icons).Assembly.GetManifestResourceStream("dimex-logo.png");
+                if (s != null) _logo = new Bitmap(s);
+            }
+            catch { }
+            return _logo;
+        }
+    }
+
     public static Bitmap? Load(InstalledApp a)
     {
         try

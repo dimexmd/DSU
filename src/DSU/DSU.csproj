@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\dimex-logo.png" LogicalName="dimex-logo.png" />
     <AssemblyMetadata Include="DsuVariant" Value="$(DsuVariant)" />
     <AssemblyMetadata Include="DsuBuild" Value="$(DsuBuild)" />
   </ItemGroup>

@@ -211,16 +211,26 @@ public sealed class MainForm : Form
         _nav.BackColor = NavBg;
         _nav.Padding = new Padding(10, 14, 10, 12);
 
-        var logo = new Label
+        // DIMEX logo + name; tall on purpose: the first button starts level with the top of the list
+        var logo = new Panel { Dock = DockStyle.Top, Height = 116 };
+        var logoPic = new PictureBox
         {
-            Text = "DIMEX Software Updater",
-            Font = new Font("Segoe UI Semibold", 10.5f),
-            Dock = DockStyle.Top,
-            // tall on purpose: the first button starts level with the top of the program list
-            Height = 116,
-            Padding = new Padding(4, 4, 0, 0),
-            TextAlign = ContentAlignment.TopLeft,
+            Image = Icons.Logo,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(44, 44),
+            Location = new Point(2, 2),
         };
+        var logoText = new Label
+        {
+            Text = "DIMEX\nSoftware Updater",
+            Font = new Font("Segoe UI Semibold", 10.5f),
+            AutoSize = false,
+            Size = new Size(150, 46),
+            Location = new Point(54, 2),
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        logo.Controls.Add(logoPic);
+        logo.Controls.Add(logoText);
 
         _navFooter.Dock = DockStyle.Bottom;
         _navFooter.Height = 44;
@@ -1255,9 +1265,9 @@ public sealed class MainForm : Form
         var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14) };
         var logo = new PictureBox
         {
-            Image = Icon != null ? new Icon(Icon, 64, 64).ToBitmap() : null,
+            Image = Icons.Logo ?? (Icon != null ? new Icon(Icon, 64, 64).ToBitmap() : null),
             SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(LogicalToDeviceUnits(64), LogicalToDeviceUnits(64)),
+            Size = new Size(LogicalToDeviceUnits(88), LogicalToDeviceUnits(88)),
             Margin = new Padding(0, 0, 16, 0),
         };
         var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
