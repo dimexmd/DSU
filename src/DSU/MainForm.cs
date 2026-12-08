@@ -36,6 +36,8 @@ public sealed class MainForm : Form
     readonly Button _bannerButton = new();
     readonly BufferedListView _list = new();
     readonly ContextMenuStrip _menu = new();
+    ImageList? _images;
+    int _imagesVersion = -1;
     Panel _settings = new();
 
     public MainForm(AppState state, TrayContext tray, Icon icon)
@@ -287,7 +289,7 @@ public sealed class MainForm : Form
                 AddCols(("col_name", 380), ("col_installed", 140), ("col_scope", 150), ("col_publisher", 300));
                 break;
             case View.Log:
-                AddCols(("col_time", 130), ("col_name", 220), ("col_method", 80), ("col_what", 470), ("col_result", 100));
+                AddCols(("col_name", 230), ("col_time", 130), ("col_method", 80), ("col_what", 460), ("col_result", 100));
                 break;
         }
         _list.EndUpdate();
@@ -378,6 +380,7 @@ public sealed class MainForm : Form
         var q = _search.Text.Trim();
         bool Match(string name) => q.Length == 0 || name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
 
+        EnsureImages();
         var rows = new List<ListViewItem>();
         switch (_view)
         {
@@ -388,7 +391,7 @@ public sealed class MainForm : Form
                     var status = it.State == UpdState.Available ? "" : Loc.T("st_" + it.State);
                     if (it.Note.Length > 0 && it.State != UpdState.Waiting) status = it.State == UpdState.Failed ? it.Note : $"{status} — {it.Note}";
                     if (it.State == UpdState.SelfUpdating) status = Loc.T("x_self_skip");
-                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status }) { Tag = it };
+                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status }) { Tag = it, ImageKey = ImageFor(it.IconKey, it.Name) };
                     row.ForeColor = it.State switch
                     {
                         UpdState.Waiting or UpdState.Queued => Orange,
@@ -404,17 +407,17 @@ public sealed class MainForm : Form
             case View.All:
             case View.Unknown:
                 foreach (var a in _state.Apps.Where(a => (_view == View.All || !a.Recognized) && Match(a.Name)))
-                    rows.Add(new ListViewItem(new[] { a.Name, a.Version, Loc.T("scope_" + a.Scope), a.Publisher }) { Tag = a });
+                    rows.Add(new ListViewItem(new[] { a.Name, a.Version, Loc.T("scope_" + a.Scope), a.Publisher }) { Tag = a, ImageKey = ImageFor(a.Key, a.Name) });
                 break;
             case View.Log:
                 foreach (var j in Journal.Load())
                 {
                     var row = new ListViewItem(new[]
                     {
-                        j.Time.ToString("dd.MM.yyyy HH:mm"), j.Name, j.Method,
+                        j.Name, j.Time.ToString("dd.MM.yyyy HH:mm"), j.Method,
                         j.What.Length > 0 ? Loc.F(j.What, j.Arg) : "",
                         Loc.T(j.Ok ? "res_ok" : "res_fail"),
-                    }) { Tag = j, ForeColor = j.Ok ? ForeColor : Red };
+                    }) { Tag = j, ForeColor = j.Ok ? ForeColor : Red, ImageKey = ImageFor(KeyByName(j.Name), j.Name) };
                     rows.Add(row);
                 }
                 break;
@@ -429,6 +432,32 @@ public sealed class MainForm : Form
             if (selected.Contains(KeyOf(r.Tag))) r.Selected = true;
         _list.EndUpdate();
     }
+
+    /// <summary>Rebuilds the icon list only after a new check brought new icons.</summary>
+    void EnsureImages()
+    {
+        if (_images != null && _imagesVersion == _state.IconsVersion) return;
+        int px = LogicalToDeviceUnits(20);
+        var il = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(px, px) };
+        foreach (var (k, b) in _state.IconsByKey) il.Images.Add(k, b);
+        var old = _images;
+        _images = il;
+        _imagesVersion = _state.IconsVersion;
+        _list.SmallImageList = il;
+        old?.Dispose();
+    }
+
+    string ImageFor(string? key, string name)
+    {
+        if (key != null && _images!.Images.ContainsKey(key)) return key;
+        var t = "tile:" + name;
+        if (!_images!.Images.ContainsKey(t))
+            using (var tile = Icons.Tile(name)) _images.Images.Add(t, tile);
+        return t;
+    }
+
+    string? KeyByName(string name) =>
+        _state.Apps.FirstOrDefault(a => _state.IconsByKey.ContainsKey(a.Key) && Scanner.SameApp(a.Name, name))?.Key;
 
     static string KeyOf(object? tag) => tag switch
     {

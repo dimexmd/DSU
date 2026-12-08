@@ -59,6 +59,7 @@ public static class Scanner
                         Publisher = (k.GetValue("Publisher") as string)?.Trim() ?? "",
                         Scope = scope,
                         InstallLocation = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"'),
+                        IconPath = (k.GetValue("DisplayIcon") as string)?.Trim(),
                     });
                 }
                 catch { }
@@ -94,12 +95,15 @@ public static class Scanner
             {
                 var name = e.TryGetProperty("Name", out var n) ? n.GetString() : null;
                 if (string.IsNullOrEmpty(name)) continue;
+                var loc = e.TryGetProperty("InstallLocation", out var l) ? l.GetString() : null;
+                var (display, logo) = ReadAppxManifest(loc);
                 res.Add(new InstalledApp
                 {
-                    Name = name,
+                    Name = display ?? name,
                     Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
                     Scope = InstallScope.Store,
-                    InstallLocation = e.TryGetProperty("InstallLocation", out var l) ? l.GetString() : null,
+                    InstallLocation = loc,
+                    IconPath = logo,
                 });
             }
         }
@@ -130,6 +134,7 @@ public static class Scanner
                     Publisher = fvi.CompanyName?.Trim() ?? "",
                     Scope = InstallScope.Portable,
                     InstallLocation = dir,
+                    IconPath = exe,
                 });
             }
         }
@@ -137,7 +142,42 @@ public static class Scanner
         return res;
     }
 
-    static string? PickMainExe(string dir)
+    /// <summary>Readable name and logo file of a Store app (names like "ms-resource:…" are skipped).</summary>
+    static (string? name, string? logo) ReadAppxManifest(string? loc)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(loc)) return (null, null);
+            var man = Path.Combine(loc, "AppxManifest.xml");
+            if (!File.Exists(man)) return (null, null);
+            var x = System.Xml.Linq.XDocument.Load(man);
+            var props = x.Descendants().FirstOrDefault(e => e.Name.LocalName == "Properties");
+            var dn = props?.Elements().FirstOrDefault(e => e.Name.LocalName == "DisplayName")?.Value?.Trim();
+            if (dn != null && dn.StartsWith("ms-resource", StringComparison.OrdinalIgnoreCase)) dn = null;
+            var logo = props?.Elements().FirstOrDefault(e => e.Name.LocalName == "Logo")?.Value?.Trim();
+            string? file = null;
+            if (!string.IsNullOrEmpty(logo))
+            {
+                var exact = Path.Combine(loc, logo);
+                if (File.Exists(exact)) file = exact;
+                else
+                {
+                    // Real files carry a scale suffix: StoreLogo.scale-100.png
+                    var dir = Path.GetDirectoryName(exact)!;
+                    var pattern = Path.GetFileNameWithoutExtension(logo) + ".*" + Path.GetExtension(logo);
+                    if (Directory.Exists(dir))
+                    {
+                        var c = Directory.GetFiles(dir, pattern);
+                        file = c.FirstOrDefault(f => f.Contains("scale-100", StringComparison.OrdinalIgnoreCase)) ?? c.FirstOrDefault();
+                    }
+                }
+            }
+            return (string.IsNullOrEmpty(dn) ? null : dn, file);
+        }
+        catch { return (null, null); }
+    }
+
+    public static string? PickMainExe(string dir)
     {
         try
         {

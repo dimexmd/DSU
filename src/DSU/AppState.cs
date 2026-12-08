@@ -25,6 +25,10 @@ public sealed class AppState
     public SelfUpdate.Release? NewDsu { get; private set; }
     public DateTime? NextCheck { get; set; }
 
+    /// <summary>Program icons by InstalledApp.Key; loaded once and reused between checks.</summary>
+    public Dictionary<string, Bitmap> IconsByKey { get; private set; } = new();
+    public int IconsVersion { get; private set; }
+
     public bool JobRunning => _jobItems != null;
     public int JobDone => _jobDone;
     public int JobTotal => _jobItems?.Count ?? 0;
@@ -84,6 +88,9 @@ public sealed class AppState
             if (Winget.FindExe() == null)
             {
                 Apps = apps;
+                IconsByKey = await Task.Run(() => apps.Select(a => (a.Key, bmp: Icons.Load(a))).Where(x => x.bmp != null)
+                    .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().bmp!));
+                IconsVersion++;
                 LastError = Loc.T("err_no_winget");
                 return;
             }
@@ -134,6 +141,24 @@ public sealed class AppState
                 }
                 items.Add(it);
             }
+
+            // Icons: only new programs are read, the rest come from memory.
+            var oldIcons = IconsByKey;
+            var icons = await Task.Run(() =>
+            {
+                var d = new Dictionary<string, Bitmap>();
+                foreach (var a in apps)
+                {
+                    if (d.ContainsKey(a.Key)) continue;
+                    if (oldIcons.TryGetValue(a.Key, out var b) || (b = Icons.Load(a)!) != null) d[a.Key] = b;
+                }
+                return d;
+            });
+            foreach (var it in items)
+                it.IconKey = apps.FirstOrDefault(a => icons.ContainsKey(a.Key) && Scanner.SameApp(a.Name, it.Name))?.Key;
+            foreach (var (k, b) in oldIcons) if (!icons.ContainsKey(k)) b.Dispose();
+            IconsByKey = icons;
+            IconsVersion++;
 
             Apps = apps;
             Items = items

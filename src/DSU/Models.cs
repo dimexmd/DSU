@@ -9,6 +9,9 @@ public sealed class InstalledApp
     public string Publisher { get; init; } = "";
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }
+    /// <summary>DisplayIcon from the registry, main exe for portable, logo file for Store apps.</summary>
+    public string? IconPath { get; init; }
+    public string Key => Name + "|" + Version;
     /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
     public bool Recognized { get; set; }
 }
@@ -34,6 +37,8 @@ public sealed class UpdateItem
     public UpdState State { get; set; }
     public string Note { get; set; } = "";
     public bool Ignored { get; set; }
+    /// <summary>Key of the matching installed program (for its icon).</summary>
+    public string? IconKey { get; set; }
 }
 
 /// <summary>One progress line written by the update worker.</summary>
