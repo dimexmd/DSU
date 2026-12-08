@@ -217,21 +217,21 @@ public sealed class MainForm : Form
 
         // DIMEX logo + name; tall on purpose: the first button starts level with the top of the list
         var logo = new Panel { Dock = DockStyle.Top, Height = 116 };
+        int logoSize = LogicalToDeviceUnits(44);
         var logoPic = new PictureBox
         {
             Image = Icons.Logo,
             SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(44, 44),
+            Size = new Size(logoSize, logoSize),
             Location = new Point(2, 2),
         };
+        // AutoSize: the label grows with the font at any screen scale, so both lines always show
         var logoText = new Label
         {
             Text = "DIMEX\nSoftware Updater",
             Font = new Font("Segoe UI Semibold", 10.5f),
-            AutoSize = false,
-            Size = new Size(150, 46),
-            Location = new Point(54, 2),
-            TextAlign = ContentAlignment.MiddleLeft,
+            AutoSize = true,
+            Location = new Point(logoSize + 10, 2),
         };
         logo.Controls.Add(logoPic);
         logo.Controls.Add(logoText);
