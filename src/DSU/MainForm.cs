@@ -698,6 +698,50 @@ public sealed class MainForm : Form
         _resultTimer.Start();
     }
 
+    /// <summary>"Проверить обновление" for one program; the answer shows in the bottom panel.</summary>
+    async Task CheckOne(ProgramRow r)
+    {
+        UseWaitCursor = true;
+        var sub = _sub.Text;
+        _sub.Text = Loc.F("one_checking", r.Name);
+        try
+        {
+            var (text, found) = await _state.CheckOneAsync(r);
+            if (text.Length == 0) return;
+            ShowNotice(r, text, found);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            if (_sub.Text == Loc.F("one_checking", r.Name)) _sub.Text = sub;
+        }
+    }
+
+    void ShowNotice(ProgramRow r, string text, bool attention)
+    {
+        if (IsDisposed || _state.JobRunning) return;
+        _showingResult = true;
+        _progress.Visible = true;
+        _progBar.Visible = false;
+        _progLogButton.Visible = false;
+        _progText.Text = (attention ? "↑  " : "✓  ") + text;
+        _progText.ForeColor = attention ? Red : Green;
+        _progText.Height = LogicalToDeviceUnits(32);
+        _progText.TextAlign = ContentAlignment.MiddleLeft;
+        Image? img;
+        if (r.IconKey != null && _state.IconsByKey.TryGetValue(r.IconKey, out var b)) img = b;
+        else
+        {
+            if (!_tiles.TryGetValue(r.Name, out var t)) _tiles[r.Name] = t = Icons.Tile(r.Name);
+            img = t;
+        }
+        _progIcon.Image = img;
+        _resultTimer?.Dispose();
+        _resultTimer = new System.Windows.Forms.Timer { Interval = 10000 };
+        _resultTimer.Tick += (_, _) => HideResult();
+        _resultTimer.Start();
+    }
+
     void HideResult()
     {
         _resultTimer?.Dispose();
@@ -1108,6 +1152,8 @@ public sealed class MainForm : Form
 
         if (first.WebUrl is { } siteUrl)
             _menu.Items.Add(Loc.T("menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
+        if (rowsSel.Count == 1)
+            _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(first)).Enabled = !busy;
         var a0 = first.App;
         if (a0 != null && _state.Settings.Mappings.TryGetValue(a0.Name, out var mappedId))
             _menu.Items.Add(Loc.F("menu_unmap", mappedId), null, async (_, _) =>

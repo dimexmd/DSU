@@ -110,6 +110,14 @@ public static class Winget
         return ParseTable(output).Where(e => e.Id.Length > 0 && e.Available.Length > 0).ToList();
     }
 
+    /// <summary>"winget list" for one program: by exact id, or by name.</summary>
+    public static async Task<List<WingetEntry>> ListOneAsync(string? id, string name, CancellationToken ct = default)
+    {
+        var filter = id != null ? $"--id \"{id}\" --exact" : $"--name \"{name.Replace("\"", "")}\"";
+        var (_, output) = await RunAsync($"list {filter} {Common}", TimeSpan.FromMinutes(2), ct);
+        return ParseTable(output);
+    }
+
     public static async Task<List<WingetEntry>> GetListAsync(CancellationToken ct)
     {
         var (_, output) = await RunAsync($"list {Common}", TimeSpan.FromMinutes(5), ct);

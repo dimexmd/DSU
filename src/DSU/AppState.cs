@@ -112,6 +112,71 @@ public sealed class AppState
         Raise();
     }
 
+    // ---- check one program (context menu) -----------------------------------------------------
+
+    /// <summary>Checks a single program and returns a readable result; ok = false means "update found / problem".</summary>
+    public async Task<(string text, bool updateFound)> CheckOneAsync(ProgramRow r)
+    {
+        var name = r.Name;
+        if (Checking || JobRunning) return ("", false);
+        try
+        {
+            if (r.App != null && Settings.Mappings.TryGetValue(r.App.Name, out var mid))
+            {
+                var latest = await Winget.LatestVersionAsync(mid);
+                Items.RemoveAll(i => Cmp.Equals(i.Id, mid));
+                if (latest != null && Classifier.CompareVersions(latest, r.App.Version) > 0)
+                    Items.Add(new UpdateItem
+                    {
+                        Name = r.App.Name, Id = mid, Current = r.App.Version, Available = latest, Source = "winget",
+                        Mapped = true, IconKey = r.App.Key,
+                        State = IsSelfUpdating(mid) ? UpdState.SelfUpdating : UpdState.Available,
+                        Ignored = Settings.Ignored.Contains(mid, Cmp),
+                    });
+            }
+            else if (r.SourceText == "Chocolatey" || (r.App != null && IsPlainUnknown(r.App)))
+            {
+                Web[name] = await Chocolatey.LookupAsync(name);
+            }
+            else
+            {
+                var list = await Winget.ListOneAsync(r.Item?.Id, Classifier.SearchName(name));
+                var e = r.Item != null
+                    ? list.FirstOrDefault(x => Cmp.Equals(x.Id, r.Item.Id))
+                    : list.FirstOrDefault(x => Scanner.SameApp(x.Name, name));
+                if (e != null)
+                {
+                    Items.RemoveAll(i => Cmp.Equals(i.Id, e.Id));
+                    if (e.Available.Length > 0)
+                        Items.Add(new UpdateItem
+                        {
+                            Name = e.Name.TrimEnd('…'), Id = e.Id, Current = e.Version, Available = e.Available,
+                            Source = e.Source.Length > 0 ? e.Source : "winget",
+                            IconKey = r.App?.Key ?? r.Item?.IconKey,
+                            State = IsSelfUpdating(e.Id) ? UpdState.SelfUpdating : UpdState.Available,
+                            Ignored = Settings.Ignored.Contains(e.Id, Cmp),
+                            Skipped = Settings.SkippedVersions.TryGetValue(e.Id, out var sv) && sv == e.Available,
+                        });
+                    if (r.App != null && e.Source.Length > 0) r.App.Recognized = true;
+                }
+            }
+            SaveCache();
+            Raise();
+            var now = BuildRows().FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            return now?.Status switch
+            {
+                RowStatus.Update or RowStatus.WebUpdate => (Loc.F("one_update", name, now.Available), true),
+                RowStatus.Latest => (Loc.F("one_latest", name), false),
+                RowStatus.Unknown => (Loc.F("one_unknown", name), false),
+                _ => (Loc.F("one_other", name), false),
+            };
+        }
+        catch (Exception ex)
+        {
+            return (Loc.F("one_fail", name, ex.Message), true);
+        }
+    }
+
     // ---- the "Программы" list -------------------------------------------------------------
 
     /// <summary>Every installed program with its status; updates are joined to their program.</summary>
