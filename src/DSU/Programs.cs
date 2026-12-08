@@ -10,6 +10,7 @@ public enum RowStatus
     SelfUpdating,  // updates itself (browser, Office, antivirus…)
     Game,          // updated by Steam / a game launcher
     Component,     // driver, runtime part, Windows update…
+    Abandoned,     // no longer supported — better removed
     Ignored,       // hidden by the user
 }
 
@@ -29,7 +30,7 @@ public sealed class ProgramRow
     {
         RowStatus.Update => 0,
         RowStatus.Latest => 1,
-        RowStatus.Unknown => 2,
+        RowStatus.Unknown or RowStatus.Abandoned => 2,
         RowStatus.SelfUpdating or RowStatus.Game => 3,
         RowStatus.Component => 4,
         _ => 5,
@@ -62,6 +63,15 @@ public static class Classifier
     };
 
     public static bool IsComponent(InstalledApp a) => ComponentName.IsMatch(a.Name);
+
+    /// <summary>Programs whose makers stopped supporting them; old ones can be unsafe.</summary>
+    static readonly Regex AbandonedName = new(
+        @"silverlight|winpcap|adobe flash|flash player|shockwave|quicktime|registry mechanic|your uninstaller|" +
+        @"^unlocker\b|java\(tm\) [67]\b|java [67] update|internet explorer|windows live|picasa|winrar 3\.|" +
+        @"skype 7|ccleaner 5\.",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static bool IsAbandoned(InstalledApp a) => AbandonedName.IsMatch(a.Name);
 
     public static bool IsSelfUpdatingName(string name) =>
         SelfUpdatingNames.Any(n => name.StartsWith(n, StringComparison.OrdinalIgnoreCase));

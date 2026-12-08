@@ -60,6 +60,7 @@ public static class Scanner
                         Scope = scope,
                         InstallLocation = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"'),
                         IconPath = (k.GetValue("DisplayIcon") as string)?.Trim(),
+                        UninstallString = (k.GetValue("UninstallString") as string)?.Trim(),
                     });
                 }
                 catch { }

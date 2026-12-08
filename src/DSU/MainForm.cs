@@ -516,7 +516,7 @@ public sealed class MainForm : Form
         if (IsDisposed) return;
         _rows = _state.BuildRows();
         int upd = _rows.Count(r => r.Status == RowStatus.Update);
-        int unk = _rows.Count(r => r.Status == RowStatus.Unknown);
+        int unk = _rows.Count(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned);
         int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
@@ -690,7 +690,7 @@ public sealed class MainForm : Form
                 IEnumerable<ProgramRow> list = _filter switch
                 {
                     Filter.Updates => _rows.Where(r => r.Status == RowStatus.Update),
-                    Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
+                    Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
                 };
@@ -775,6 +775,8 @@ public sealed class MainForm : Form
     /// <summary>Text and color of the "Статус" column; dim = the whole row in gray.</summary>
     (string text, Color color, bool dim) StatusOf(ProgramRow r)
     {
+        if (r.Item is { Skipped: true } sk && !sk.Ignored)
+            return (Loc.F("rs_skipped", sk.Available), Gray, true);
         if (r.Status == RowStatus.Update && r.Item is { } it)
         {
             return it.State switch
@@ -792,6 +794,7 @@ public sealed class MainForm : Form
         {
             RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
             RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),
+            RowStatus.Abandoned => ("⚠ " + Loc.T("rs_abandoned"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Component => (Loc.T("rs_component"), Gray, true),
@@ -911,6 +914,10 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
+            if (first.Status == RowStatus.Update || fi.Skipped)
+                _menu.Items.Add(Loc.F(fi.Skipped ? "menu_unskip" : "menu_skip", fi.Available), null,
+                    (_, _) => { foreach (var i in items) _state.SetSkipped(i, !fi.Skipped); });
+            _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
             bool self = fi.State == UpdState.SelfUpdating;
             _menu.Items.Add(Loc.T(self ? "menu_self_off" : "menu_self_on"), null,
                 (_, _) => { foreach (var i in items) _state.SetSelfUpdating(i, !self); });
@@ -932,12 +939,49 @@ public sealed class MainForm : Form
                 _state.SetMapping(a0, null);
                 await _tray.RunCheck();
             }).Enabled = !busy;
+        if (a0 != null && Uninstaller.CanUninstall(a0))
+        {
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(Loc.T("menu_uninstall"), null, async (_, _) => await UninstallApp(a0)).Enabled = !busy;
+        }
         if (a0 != null && !string.IsNullOrEmpty(a0.InstallLocation) && Directory.Exists(a0.InstallLocation))
             _menu.Items.Add(Loc.T("menu_open_folder"), null, (_, _) =>
             {
                 try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{a0.InstallLocation}\"")); } catch { }
             });
         if (_menu.Items.Count == 0) e.Cancel = true;
+    }
+
+    async Task OpenReleaseNotes(UpdateItem it)
+    {
+        UseWaitCursor = true;
+        string? url = null;
+        try { url = await Winget.ReleaseNotesUrlAsync(it.Id); } catch { }
+        finally { UseWaitCursor = false; }
+        if (url != null) SelfUpdate.OpenUrl(url);
+        else MessageBox.Show(this, Loc.F("notes_none", it.Name), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    /// <summary>Runs the program's own uninstaller, then refreshes the list.</summary>
+    async Task UninstallApp(InstalledApp app)
+    {
+        var r = MessageBox.Show(this, Loc.F("uninstall_ask", app.Name), Loc.T("app_title"),
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (r != DialogResult.Yes) return;
+        System.Diagnostics.Process? p;
+        try { p = Uninstaller.Start(app); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, Loc.F("uninstall_fail", app.Name, ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (p == null) return;
+        using (p)
+        {
+            try { await p.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(30)); } catch { }
+        }
+        await Task.Delay(3000); // some uninstallers finish in a child process
+        if (await _state.QuickRescanAsync(force: true)) await _tray.RunCheck();
     }
 
     /// <summary>"Найти в winget…": search by name, let the user pick the package, then check it.</summary>

@@ -11,6 +11,8 @@ public sealed class InstalledApp
     public string? InstallLocation { get; init; }
     /// <summary>DisplayIcon from the registry, main exe for portable, logo file for Store apps.</summary>
     public string? IconPath { get; init; }
+    /// <summary>Uninstall command from the registry (empty for Store / portable).</summary>
+    public string? UninstallString { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string Key => Name + "|" + Version;
     /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
@@ -42,6 +44,8 @@ public sealed class UpdateItem
     public string? IconKey { get; set; }
     /// <summary>Found by the user's mapping (winget didn't link it itself): installed with "winget install".</summary>
     public bool Mapped { get; set; }
+    /// <summary>The user chose to skip exactly this available version.</summary>
+    public bool Skipped { get; set; }
 }
 
 /// <summary>One progress line written by the update worker.</summary>

@@ -51,7 +51,7 @@ public sealed class AppState
     void Raise() => Changed?.Invoke();
 
     public IEnumerable<UpdateItem> Actionable =>
-        Items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed);
+        Items.Where(i => !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed);
 
     // ---- self-updating / ignore ---------------------------------------------------------
 
@@ -89,6 +89,16 @@ public sealed class AppState
         Raise();
     }
 
+    /// <summary>"Пропустить эту версию": hide this one version; the next one shows again.</summary>
+    public void SetSkipped(UpdateItem it, bool on)
+    {
+        Settings.SkippedVersions.Remove(it.Id);
+        if (on) Settings.SkippedVersions[it.Id] = it.Available;
+        Settings.Save();
+        it.Skipped = on;
+        Raise();
+    }
+
     public void SetIgnored(UpdateItem it, bool on)
     {
         Settings.Ignored.RemoveAll(x => Cmp.Equals(x, it.Id));
@@ -110,7 +120,7 @@ public sealed class AppState
         {
             InstalledApp? app = it.IconKey != null && byKey.TryGetValue(it.IconKey, out var a0) ? a0 : null;
             if (app != null) used.Add(app.Key);
-            var st = it.Ignored ? RowStatus.Ignored
+            var st = it.Ignored || it.Skipped ? RowStatus.Ignored
                 : it.State == UpdState.SelfUpdating ? RowStatus.SelfUpdating
                 : RowStatus.Update;
             rows.Add(new ProgramRow { Name = app?.Name ?? it.Name, App = app, Item = it, Status = st });
@@ -120,6 +130,7 @@ public sealed class AppState
             if (!used.Add(a.Key)) continue;
             RowStatus st =
                 IsAppIgnored(a) ? RowStatus.Ignored
+                : Classifier.IsAbandoned(a) ? RowStatus.Abandoned
                 : a.Recognized || Settings.Mappings.ContainsKey(a.Name) ? RowStatus.Latest
                 : Classifier.IsComponent(a) ? RowStatus.Component
                 : Classifier.IsGame(a) ? RowStatus.Game
@@ -161,6 +172,7 @@ public sealed class AppState
             {
                 if (i.State is not (UpdState.SelfUpdating or UpdState.Failed)) i.State = UpdState.Available;
                 i.Ignored = Settings.Ignored.Contains(i.Id, Cmp);
+                i.Skipped = Settings.SkippedVersions.TryGetValue(i.Id, out var sv) && sv == i.Available;
             }
             Items = c.Items;
             foreach (var i in Items.Where(i => i.State == UpdState.Available && !i.Ignored))
@@ -196,9 +208,9 @@ public sealed class AppState
     /// Re-reads the installed programs only (registry, Store, portable folders — no winget).
     /// Returns true when new programs appeared, so a full check is worth running.
     /// </summary>
-    public async Task<bool> QuickRescanAsync()
+    public async Task<bool> QuickRescanAsync(bool force = false)
     {
-        if (Checking || JobRunning || DateTime.Now - _lastQuick < TimeSpan.FromMinutes(1)) return false;
+        if (Checking || JobRunning || (!force && DateTime.Now - _lastQuick < TimeSpan.FromMinutes(1))) return false;
         _lastQuick = DateTime.Now;
         var folders = Settings.PortableFolders.ToList();
         var fresh = await Task.Run(() => Scanner.Scan(folders));
@@ -287,6 +299,7 @@ public sealed class AppState
                     Source = u.Source.Length > 0 ? u.Source : "winget",
                     State = IsSelfUpdating(u.Id) ? UpdState.SelfUpdating : UpdState.Available,
                     Ignored = Settings.Ignored.Contains(u.Id, Cmp),
+                    Skipped = Settings.SkippedVersions.TryGetValue(u.Id, out var sv) && sv == u.Available,
                 };
                 // keep the last error visible until the next successful update
                 if (it.State == UpdState.Available && prev.TryGetValue(u.Id, out var p) &&
@@ -311,6 +324,7 @@ public sealed class AppState
                     Mapped = true, IconKey = app.Key,
                     State = IsSelfUpdating(id) ? UpdState.SelfUpdating : UpdState.Available,
                     Ignored = Settings.Ignored.Contains(id, Cmp),
+                    Skipped = Settings.SkippedVersions.TryGetValue(id, out var sv2) && sv2 == latest,
                 };
                 if (prev.TryGetValue(id, out var p) && p.State == UpdState.Failed && p.Available == latest)
                 { it.State = UpdState.Failed; it.Note = p.Note; }

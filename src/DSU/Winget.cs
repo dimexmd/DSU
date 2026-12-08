@@ -202,6 +202,20 @@ public static class Winget
         return m.Success ? m.Groups[1].Value : null;
     }
 
+    static readonly Regex UrlLine = new(@"^\s*([^:\r\n]{2,60}?)\s*:\s*(https?://\S+)", RegexOptions.Multiline);
+
+    /// <summary>"Что нового": release notes link of the package, else its homepage.</summary>
+    public static async Task<string?> ReleaseNotesUrlAsync(string id, CancellationToken ct = default)
+    {
+        var (code, output) = await RunAsync($"show --id \"{id}\" --exact --source winget {Common}", TimeSpan.FromMinutes(2), ct);
+        if (code != 0) return null;
+        var urls = UrlLine.Matches(output).Select(m => (label: m.Groups[1].Value.ToLowerInvariant(), url: m.Groups[2].Value)).ToList();
+        static bool Has(string l, params string[] w) => w.Any(l.Contains);
+        return urls.FirstOrDefault(u => Has(u.label, "note", "замет", "notă", "note de")).url
+            ?? urls.FirstOrDefault(u => Has(u.label, "homepage", "home page", "домаш", "pagina", "package url", "url пакета")).url
+            ?? urls.FirstOrDefault(u => Has(u.label, "publisher url", "издател", "editor")).url;
+    }
+
     public static string InstallArgs(string id) =>
         $"install --id \"{id}\" --exact --source winget --silent --accept-package-agreements {Common}";
 
