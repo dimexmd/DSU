@@ -216,9 +216,10 @@ public sealed class MainForm : Form
             Text = "DIMEX Software Updater",
             Font = new Font("Segoe UI Semibold", 10.5f),
             Dock = DockStyle.Top,
-            Height = 52,
-            Padding = new Padding(6, 0, 0, 0),
-            TextAlign = ContentAlignment.MiddleLeft,
+            // tall on purpose: the first button starts level with the top of the program list
+            Height = 116,
+            Padding = new Padding(4, 4, 0, 0),
+            TextAlign = ContentAlignment.TopLeft,
         };
 
         _navFooter.Dock = DockStyle.Bottom;
@@ -229,12 +230,15 @@ public sealed class MainForm : Form
 
         var views = new[] { View.Programs, View.Log };
         // Docked Top controls stack in reverse order of adding.
-        var settingsBtn = MakeNavButton(View.About);
-        settingsBtn.Dock = DockStyle.Bottom;
-        _nav.Controls.Add(settingsBtn);
+        var aboutBtn = MakeNavButton(View.About);
+        aboutBtn.Dock = DockStyle.Bottom;
+        _nav.Controls.Add(aboutBtn);
         _nav.Controls.Add(_navFooter);
         foreach (var v in Enumerable.Reverse(views))
+        {
+            _nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 }); // gap between buttons
             _nav.Controls.Add(MakeNavButton(v));
+        }
         _nav.Controls.Add(logo);
     }
 
@@ -243,16 +247,18 @@ public sealed class MainForm : Form
         var b = new Button
         {
             Dock = DockStyle.Top,
-            Height = 38,
+            Height = 40,
             FlatStyle = FlatStyle.Flat,
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(8, 0, 0, 0),
-            BackColor = NavBg,
+            BackColor = Color.White,
             Cursor = Cursors.Hand,
             Tag = v,
         };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(228, 231, 237);
+        // a real button: white with a thin border; the open section is tinted
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(246, 247, 249);
         b.Click += (_, _) => ShowView(v);
         _navButtons[v] = b;
         return b;
@@ -471,7 +477,8 @@ public sealed class MainForm : Form
         _view = v;
         foreach (var (k, b) in _navButtons)
         {
-            b.BackColor = k == v ? NavSel : NavBg;
+            b.BackColor = k == v ? NavSel : Color.White;
+            b.FlatAppearance.BorderColor = k == v ? Color.FromArgb(184, 196, 216) : Color.FromArgb(201, 205, 212);
             b.Font = new Font(k == v ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
         }
         bool settings = v is View.Settings or View.About;
