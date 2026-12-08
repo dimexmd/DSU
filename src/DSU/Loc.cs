@@ -171,7 +171,7 @@ public static class Loc
         ["x_busy_retry"] = ("Занята другая установка (1618), повтор через 1 мин (попытка {0})", "Altă instalare în curs (1618), reîncercare peste 1 min (încercarea {0})"),
         ["x_busy_ok"] = ("Была занята другая установка, после ожидания обновлено", "Altă instalare era în curs; după așteptare s-a actualizat"),
         ["x_busy_fail"] = ("Другая установка так и не освободилась (1618)", "Cealaltă instalare nu s-a eliberat (1618)"),
-        ["x_hash"] = ("Не совпал хэш установщика: файл на сайте новее записи в winget", "Hash-ul nu corespunde: fișierul de pe site e mai nou decât înregistrarea din winget"),
+        ["x_hash"] = ("Не совпал хэш установщика (файл на сайте новее записи в winget). Можно разрешить: правый клик → «Параметры обновления»", "Hash-ul nu corespunde (fișierul de pe site e mai nou). Se poate permite: clic dreapta → „Parametrii actualizării”"),
         ["x_notfound"] = ("Установщик не нашёл нужный файл (0x80070002). Возможно, программа установлена другим способом", "Instalatorul nu a găsit fișierul necesar (0x80070002). Posibil programul e instalat în alt mod"),
         ["x_noapplicable"] = ("winget не нашёл подходящего обновления для этой установки", "winget nu a găsit o actualizare potrivită pentru această instalare"),
         ["x_inuse"] = ("Программа запущена, файлы заняты", "Programul rulează, fișierele sunt ocupate"),
