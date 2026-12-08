@@ -761,7 +761,7 @@ public sealed class MainForm : Form
         {
             return it.State switch
             {
-                UpdState.Available => ("↑ " + Loc.T("rs_update"), Accent, false),
+                UpdState.Available => ("↑ " + Loc.T("rs_update"), Red, false),
                 UpdState.Queued => (Loc.T("st_Queued"), Orange, false),
                 UpdState.Waiting => (it.Note.Length > 0 ? it.Note : Loc.T("st_Waiting"), Orange, false),
                 UpdState.Running => (Loc.T("st_Running"), Accent, false),
@@ -773,7 +773,7 @@ public sealed class MainForm : Form
         return r.Status switch
         {
             RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
-            RowStatus.Unknown => (Loc.T("rs_unknown"), Orange, false),
+            RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Component => (Loc.T("rs_component"), Gray, true),
