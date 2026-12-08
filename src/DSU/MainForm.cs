@@ -105,23 +105,41 @@ public sealed class MainForm : Form
 
     FormWindowState _lastState = FormWindowState.Normal;
 
-    // _ : minimize straight to the tray, remembering whether the window was maximized.
+    // Only the window's own _ button sends DSU to the tray. Clicking the taskbar button or Win+↓
+    // minimizes normally to the taskbar.
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        if (WindowState == FormWindowState.Minimized)
+        if (WindowState != FormWindowState.Minimized) _lastState = WindowState;
+    }
+
+    const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, WM_NCHITTEST = 0x0084, HTMINBUTTON = 8;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_SYSCOMMAND && ((int)m.WParam & 0xFFF0) == SC_MINIMIZE && CursorOnMinimizeButton())
         {
-            if (Visible)
-            {
-                SaveWindow();
-                Hide();
-                WindowState = _lastState; // shown again exactly as it was
-            }
+            SaveWindow();
+            Hide();          // window state stays as it was (e.g. maximized)
+            return;
         }
-        else
-        {
-            _lastState = WindowState;
-        }
+        base.WndProc(ref m);
+    }
+
+    bool CursorOnMinimizeButton()
+    {
+        var p = Cursor.Position;
+        var lp = (IntPtr)(((p.Y & 0xFFFF) << 16) | (p.X & 0xFFFF));
+        return SendMessage(Handle, WM_NCHITTEST, IntPtr.Zero, lp) == (IntPtr)HTMINBUTTON;
+    }
+
+    /// <summary>From the tray: back exactly as it was (maximized stays maximized).</summary>
+    public void RestoreFromTray()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = _lastState;
     }
 
     /// <summary>Saves size, position and maximized state for the next start.</summary>

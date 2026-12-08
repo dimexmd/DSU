@@ -157,7 +157,7 @@ public sealed class TrayContext : ApplicationContext
         _form.RefreshAll();
         _form.Show();
         _ = QuickRescan();
-        if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
+        _form.RestoreFromTray();
         _form.Activate();
     }
 
