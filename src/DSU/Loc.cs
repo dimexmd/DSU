@@ -14,6 +14,16 @@ public static class Loc
     {
         ["app_title"] = ("DIMEX Software Updater", "DIMEX Software Updater"),
 
+        ["nav_about"] = ("О программе", "Despre program"),
+        ["hdr_about"] = ("О программе", "Despre program"),
+        ["about_what"] = ("Проверяет обновления установленных программ и ставит их по очереди: winget, Microsoft Store, сопоставленные вручную программы. Отмечает компоненты, игры, программы, которые обновляются сами, и те, что больше не поддерживаются.",
+                          "Verifică actualizările programelor instalate și le instalează pe rând: winget, Microsoft Store, programe asociate manual. Marchează componentele, jocurile, programele care se actualizează singure și pe cele care nu mai sunt susținute."),
+        ["about_author_h"] = ("Автор", "Autor"),
+        ["about_author"] = ("DIMEX, Кишинёв. Идея, требования, дизайн и тестирование.", "DIMEX, Chișinău. Idee, cerințe, design și testare."),
+        ["about_ai_h"] = ("Код", "Cod"),
+        ["about_ai"] = ("Написан вместе с Claude — ИИ-ассистентом компании Anthropic.", "Scris împreună cu Claude — asistentul AI al companiei Anthropic."),
+        ["about_links_h"] = ("Ссылки", "Linkuri"),
+        ["about_releases"] = ("Все версии DSU", "Toate versiunile DSU"),
         ["nav_programs"] = ("Программы", "Programe"),
         ["flt_all"] = ("Все {0}", "Toate {0}"),
         ["flt_updates"] = ("Есть обновления {0}", "Cu actualizări {0}"),

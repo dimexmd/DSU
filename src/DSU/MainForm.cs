@@ -4,7 +4,7 @@ namespace DSU;
 
 public sealed class MainForm : Form
 {
-    enum View { Programs, Log, Settings }
+    enum View { Programs, Log, Settings, About }
     enum Filter { All, Updates, Unknown, Ignored }
 
     static readonly Color Bg = Color.FromArgb(243, 244, 246);
@@ -33,6 +33,8 @@ public sealed class MainForm : Form
     readonly Button _btnCheck = new();
     readonly Button _btnUpdateAll = new();
     readonly Button _btnLang = new();
+    readonly Button _btnSettings = new();
+    Panel _about = new();
     readonly TextBox _search = new();
     readonly Panel _toolbar = new();
     readonly Panel _banner = new();
@@ -227,7 +229,7 @@ public sealed class MainForm : Form
 
         var views = new[] { View.Programs, View.Log };
         // Docked Top controls stack in reverse order of adding.
-        var settingsBtn = MakeNavButton(View.Settings);
+        var settingsBtn = MakeNavButton(View.About);
         settingsBtn.Dock = DockStyle.Bottom;
         _nav.Controls.Add(settingsBtn);
         _nav.Controls.Add(_navFooter);
@@ -279,6 +281,13 @@ public sealed class MainForm : Form
         StyleButton(_btnUpdateAll, primary: true);
         StyleButton(_btnCheck, primary: false);
         StyleButton(_btnLang, primary: false);
+        // gear = settings, top right next to the language button
+        StyleButton(_btnSettings, primary: false);
+        _btnSettings.Font = new Font("Segoe Fluent Icons", 11f);
+        if (_btnSettings.Font.Name != "Segoe Fluent Icons") _btnSettings.Font = new Font("Segoe MDL2 Assets", 11f);
+        _btnSettings.Text = "\uE713";
+        _btnSettings.Width = 44;
+        _btnSettings.Click += (_, _) => ShowView(_view == View.Settings ? View.Programs : View.Settings);
         _btnLang.Width = 48;
         _btnUpdateAll.Click += async (_, _) => await UpdateItems(_state.Actionable.ToList());
         _btnCheck.Click += async (_, _) => await _tray.RunCheck();
@@ -286,6 +295,7 @@ public sealed class MainForm : Form
         buttons.Controls.Add(_btnUpdateAll);
         buttons.Controls.Add(_btnCheck);
         buttons.Controls.Add(_btnLang);
+        buttons.Controls.Add(_btnSettings);
         header.Controls.Add(buttons);
         header.Controls.Add(_title);
         header.Controls.Add(_sub);
@@ -396,6 +406,9 @@ public sealed class MainForm : Form
         // Dock: last added is placed first.
         main.Controls.Add(_list);
         main.Controls.Add(_settings);
+        _about.Dock = DockStyle.Fill;
+        _about.Visible = false;
+        main.Controls.Add(_about);
         main.Controls.Add(progGap);
         main.Controls.Add(_progress);
         main.Controls.Add(spacer);
@@ -438,6 +451,7 @@ public sealed class MainForm : Form
         _search.PlaceholderText = Loc.T("search");
         _bannerButton.Text = Loc.T("btn_self_update");
         BuildSettings();
+        BuildAbout();
         RefreshAll();
     }
 
@@ -460,9 +474,11 @@ public sealed class MainForm : Form
             b.BackColor = k == v ? NavSel : NavBg;
             b.Font = new Font(k == v ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
         }
-        bool settings = v == View.Settings;
+        bool settings = v is View.Settings or View.About;
+        _btnSettings.BackColor = v == View.Settings ? NavSel : Color.White;
         if (settings && _wgLabel != null && _wingetStatus != null) _wgLabel.Text = _wingetStatus;
-        _settings.Visible = settings;
+        _settings.Visible = v == View.Settings;
+        _about.Visible = v == View.About;
         _list.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
         _btnUpdateAll.Visible = v == View.Programs;
@@ -520,7 +536,7 @@ public sealed class MainForm : Form
         int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
-        SetNav(View.Settings, "nav_settings", null);
+        SetNav(View.About, "nav_about", null);
         _filterButtons[Filter.All].Text = Loc.F("flt_all", _rows.Count - ign);
         _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", upd);
         _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", unk);
@@ -532,6 +548,7 @@ public sealed class MainForm : Form
         {
             View.Programs => upd > 0 ? Loc.F("hdr_updates_n", upd) : Loc.T("hdr_no_updates"),
             View.Log => Loc.T("hdr_log"),
+            View.About => Loc.T("hdr_about"),
             _ => Loc.T("hdr_settings"),
         };
         _sub.Text = _view switch
@@ -539,7 +556,7 @@ public sealed class MainForm : Form
             View.Programs when _filter == Filter.Unknown => Loc.T("sub_unknown"),
             View.Programs when _filter == Filter.Ignored => Loc.T("sub_ignored"),
             View.Log => Loc.T("sub_log"),
-            View.Settings => Loc.F("set_version", SelfUpdate.DisplayVersion),
+            View.Settings or View.About => Loc.F("set_version", SelfUpdate.DisplayVersion),
             _ => _state.Checking ? Loc.T("sub_checking")
                 : _state.Settings.LastCheck is { } t ? Loc.F("sub_checked", t.ToString("dd.MM.yyyy HH:mm"), _state.Apps.Count)
                 : Loc.T("sub_never"),
@@ -1201,6 +1218,73 @@ public sealed class MainForm : Form
             parent.Controls.SetChildIndex(p, idx);
         }
         _settings = p;
+    }
+
+    /// <summary>"О программе": what DSU is, who made it, version, links.</summary>
+    void BuildAbout()
+    {
+        var parent = _about.Parent;
+        bool visible = _about.Visible;
+        var p = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true,
+            Padding = new Padding(4, 12, 4, 8),
+            Visible = visible,
+        };
+
+        var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14) };
+        var logo = new PictureBox
+        {
+            Image = Icon != null ? new Icon(Icon, 64, 64).ToBitmap() : null,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(LogicalToDeviceUnits(64), LogicalToDeviceUnits(64)),
+            Margin = new Padding(0, 0, 16, 0),
+        };
+        var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        names.Controls.Add(new Label { Text = "DIMEX Software Updater", AutoSize = true, Font = new Font("Segoe UI Semibold", 16f) });
+        names.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(3, 2, 0, 0) });
+        head.Controls.Add(logo);
+        head.Controls.Add(names);
+        p.Controls.Add(head);
+
+        Label Para(string t, bool bold = false, int top = 4) => new()
+        {
+            Text = t,
+            AutoSize = true,
+            MaximumSize = new Size(LogicalToDeviceUnits(620), 0),
+            Margin = new Padding(0, top, 0, 0),
+            Font = bold ? new Font("Segoe UI Semibold", 9.75f) : Font,
+        };
+        p.Controls.Add(Para(Loc.T("about_what")));
+        p.Controls.Add(Para(Loc.T("about_author_h"), bold: true, top: 18));
+        p.Controls.Add(Para(Loc.T("about_author")));
+        p.Controls.Add(Para(Loc.T("about_ai_h"), bold: true, top: 14));
+        p.Controls.Add(Para(Loc.T("about_ai")));
+
+        LinkLabel Link(string text, string url)
+        {
+            var l = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 6, 0, 0), LinkColor = Accent };
+            l.LinkClicked += (_, _) => SelfUpdate.OpenUrl(url);
+            return l;
+        }
+        p.Controls.Add(Para(Loc.T("about_links_h"), bold: true, top: 18));
+        p.Controls.Add(Link("github.com/dimexmd/DSU", "https://github.com/dimexmd/DSU"));
+        p.Controls.Add(Link(Loc.T("about_releases"), "https://github.com/dimexmd/DSU/releases"));
+        p.Controls.Add(Link("claude.ai", "https://claude.ai"));
+        p.Controls.Add(new Label { Text = "© 2026 DIMEX · Chișinău", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
+
+        if (parent != null)
+        {
+            int idx = parent.Controls.GetChildIndex(_about);
+            parent.Controls.Remove(_about);
+            _about.Dispose();
+            parent.Controls.Add(p);
+            parent.Controls.SetChildIndex(p, idx);
+        }
+        _about = p;
     }
 
     async Task ApplySelfUpdateAsk()
