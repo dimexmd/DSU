@@ -393,6 +393,12 @@ public sealed class MainForm : Form
         {
             if (_btnColumn < 0 || e.Button != MouseButtons.Left) return;
             var hit = _list.HitTest(e.Location);
+            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate, WebUrl: { } site } && hit.SubItem != null &&
+                hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
+            {
+                SelfUpdate.OpenUrl(site);
+                return;
+            }
             if (hit.Item?.Tag is ProgramRow { Item: { } it } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn && CanUpdate(it))
                 await UpdateItems(new List<UpdateItem> { it });
@@ -567,7 +573,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         _rows = _state.BuildRows();
-        int upd = _rows.Count(r => r.Status == RowStatus.Update);
+        int upd = _rows.Count(r => r.Status is RowStatus.Update or RowStatus.WebUpdate);
         int unk = _rows.Count(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned);
         int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
         SetNav(View.Programs, "nav_programs", upd);
@@ -760,7 +766,7 @@ public sealed class MainForm : Form
             case View.Programs:
                 IEnumerable<ProgramRow> list = _filter switch
                 {
-                    Filter.Updates => _rows.Where(r => r.Status == RowStatus.Update),
+                    Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate),
                     Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
@@ -769,7 +775,7 @@ public sealed class MainForm : Form
                              .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var (status, color, dim) = StatusOf(pr);
-                    var source = pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    var source = pr.SourceText ?? pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "" })
                     {
@@ -853,7 +859,7 @@ public sealed class MainForm : Form
         {
             return it.State switch
             {
-                UpdState.Available => ("↑ " + Loc.T("rs_update"), Red, false),
+                UpdState.Available => ("↑ " + Loc.T(r.Major ? "rs_update_major" : "rs_update"), Red, false),
                 UpdState.Queued => (Loc.T("st_Queued"), Orange, false),
                 UpdState.Waiting => (it.Note.Length > 0 ? it.Note : Loc.T("st_Waiting"), Orange, false),
                 UpdState.Running => (Loc.T("st_Running"), Accent, false),
@@ -865,6 +871,7 @@ public sealed class MainForm : Form
         return r.Status switch
         {
             RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
+            RowStatus.WebUpdate => ("↑ " + Loc.T(r.Major ? "rs_web_major" : "rs_web"), Red, false),
             RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),
             RowStatus.Abandoned => ("⚠ " + Loc.T("rs_abandoned"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
@@ -892,7 +899,14 @@ public sealed class MainForm : Form
 
     void DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
-        if (e.ColumnIndex != _btnColumn || e.Item?.Tag is not ProgramRow { Status: RowStatus.Update, Item: { } it })
+        string? webUrl = null;
+        UpdateItem? it = null;
+        if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
+        {
+            if (pr.Status == RowStatus.Update) it = pr.Item;
+            else if (pr.Status == RowStatus.WebUpdate) webUrl = pr.WebUrl;
+        }
+        if (it == null && webUrl == null)
         {
             e.DrawDefault = true;
             return;
@@ -900,7 +914,7 @@ public sealed class MainForm : Form
         var g = e.Graphics;
         using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
             g.FillRectangle(bg, e.Bounds);
-        if (!CanUpdate(it)) return;
+        if (it != null && !CanUpdate(it)) return;
 
         int h = Math.Min(e.Bounds.Height - 4, LogicalToDeviceUnits(24));
         var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - h) / 2, e.Bounds.Width - 14, h);
@@ -912,7 +926,7 @@ public sealed class MainForm : Form
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Loc.T("menu_update"), _list.Font, r, Color.FromArgb(27, 29, 33),
+        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : "btn_site"), _list.Font, r, Color.FromArgb(27, 29, 33),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
@@ -1014,6 +1028,8 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
         }
 
+        if (first.WebUrl is { } siteUrl)
+            _menu.Items.Add(Loc.T("menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         var a0 = first.App;
         if (a0 != null && _state.Settings.Mappings.TryGetValue(a0.Name, out var mappedId))
             _menu.Items.Add(Loc.F("menu_unmap", mappedId), null, async (_, _) =>
@@ -1217,7 +1233,8 @@ public sealed class MainForm : Form
         p.Controls.Add(Caption("set_sources"));
         p.Controls.Add(Check("src_winget", s.SourceWinget, v => { s.SourceWinget = v; srcNote!.Visible = true; }));
         p.Controls.Add(Check("src_msstore", s.SourceMsStore, v => { s.SourceMsStore = v; srcNote!.Visible = true; }));
-        foreach (var key in new[] { "src_github", "src_scoop", "src_sites" })
+        p.Controls.Add(Check("src_web", s.SourceWeb, v => { s.SourceWeb = v; srcNote!.Visible = true; }));
+        foreach (var key in new[] { "src_github", "src_scoop" })
             p.Controls.Add(new CheckBox { Text = Loc.T(key), Enabled = false, AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
         _wgLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 10, 0, 0), Text = _wingetStatus ?? "winget…" };
         p.Controls.Add(_wgLabel);

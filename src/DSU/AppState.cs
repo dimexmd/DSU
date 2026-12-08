@@ -132,6 +132,20 @@ public sealed class AppState
         foreach (var a in Apps)
         {
             if (!used.Add(a.Key)) continue;
+            if (!IsAppIgnored(a) && IsPlainUnknown(a) && Settings.SourceWeb &&
+                Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0)
+            {
+                bool newer = Classifier.CompareVersions(w.Version, a.Version) > 0;
+                rows.Add(new ProgramRow
+                {
+                    Name = a.Name, App = a,
+                    Status = newer ? RowStatus.WebUpdate : RowStatus.Latest,
+                    WebVersion = newer ? w.Version : null,
+                    WebUrl = w.Url,
+                    SourceText = "Chocolatey",
+                });
+                continue;
+            }
             RowStatus st =
                 IsAppIgnored(a) ? RowStatus.Ignored
                 : Classifier.IsAbandoned(a) ? RowStatus.Abandoned
@@ -159,7 +173,18 @@ public sealed class AppState
     {
         public List<InstalledApp> Apps { get; set; } = new();
         public List<UpdateItem> Items { get; set; } = new();
+        public Dictionary<string, WebInfo> Web { get; set; } = new();
     }
+
+    /// <summary>Chocolatey answers by program name (kept for a day between checks).</summary>
+    public Dictionary<string, WebInfo> Web { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Would the program be shown as "Не опознана" (before the catalog lookup)?</summary>
+    bool IsPlainUnknown(InstalledApp a) =>
+        !a.Recognized && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
+        !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) &&
+        !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
+        !Classifier.IsSelfUpdatingName(a.Name);
 
     static string CachePath => Path.Combine(Settings.DataDir, "cache.json");
 
@@ -179,6 +204,7 @@ public sealed class AppState
                 i.Skipped = Settings.SkippedVersions.TryGetValue(i.Id, out var sv) && sv == i.Available;
             }
             Items = c.Items;
+            Web = new Dictionary<string, WebInfo>(c.Web ?? new(), StringComparer.OrdinalIgnoreCase);
             foreach (var i in Items.Where(i => i.State == UpdState.Available && !i.Ignored))
                 _notified.Add(i.Id + "|" + i.Available); // already announced before
             Raise();
@@ -200,7 +226,7 @@ public sealed class AppState
 
     void SaveCache()
     {
-        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items })); }
+        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items, Web = Web })); }
         catch { }
     }
 
@@ -337,6 +363,24 @@ public sealed class AppState
                 if (prev.TryGetValue(id, out var p) && p.State == UpdState.Failed && p.Available == latest)
                 { it.State = UpdState.Failed; it.Note = p.Note; }
                 items.Add(it);
+            }
+
+            // Programs winget doesn't know: ask the Chocolatey catalog (once a day per program).
+            if (Settings.SourceWeb)
+            {
+                var ask = apps.Where(IsPlainUnknown)
+                    .Where(a => !Web.TryGetValue(a.Name, out var w) || DateTime.Now - w.Checked > TimeSpan.FromHours(20))
+                    .Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(60).ToList();
+                if (ask.Count > 0)
+                {
+                    Stage("chk_web");
+                    var found = new System.Collections.Concurrent.ConcurrentDictionary<string, WebInfo>(StringComparer.OrdinalIgnoreCase);
+                    await Parallel.ForEachAsync(ask, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (name, token) =>
+                    {
+                        try { found[name] = await Chocolatey.LookupAsync(name, token); } catch { }
+                    });
+                    foreach (var (k, v) in found) Web[k] = v;
+                }
             }
 
             Stage("chk_icons");

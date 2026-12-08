@@ -23,6 +23,8 @@ public sealed class Settings
     public bool SourceWinget { get; set; } = true;
     /// <summary>Microsoft Store apps (also through winget).</summary>
     public bool SourceMsStore { get; set; } = true;
+    /// <summary>Ask the Chocolatey catalog about programs winget doesn't know (version only).</summary>
+    public bool SourceWeb { get; set; } = true;
     public List<string> PortableFolders { get; set; } = new();
     /// <summary>winget ids (or names for apps without id) the user chose to ignore.</summary>
     public List<string> Ignored { get; set; } = new();

@@ -5,6 +5,7 @@ namespace DSU;
 public enum RowStatus
 {
     Update,        // an update is available (or being installed / failed)
+    WebUpdate,     // not in winget, but the Chocolatey catalog knows a newer version (download from the site)
     Latest,        // winget knows it and there is nothing newer
     Unknown,       // no source knows it
     SelfUpdating,  // updates itself (browser, Office, antivirus…)
@@ -22,13 +23,19 @@ public sealed class ProgramRow
     public UpdateItem? Item { get; init; }
     public RowStatus Status { get; init; }
     public string Installed => Item?.Current is { Length: > 0 } c ? c : App?.Version ?? "";
-    public string Available => Item?.Available ?? "";
+    public string Available => Item?.Available ?? WebVersion ?? "";
+    /// <summary>From the Chocolatey catalog, for programs winget doesn't know.</summary>
+    public string? WebVersion { get; init; }
+    public string? WebUrl { get; init; }
+    public string? SourceText { get; init; }
+    /// <summary>The first number of the version changes (or the second one for 0.x): 30 → 31.</summary>
+    public bool Major => Available.Length > 0 && Classifier.IsMajor(Installed, Available);
     public string? IconKey => Item?.IconKey ?? App?.Key;
 
     /// <summary>Order in the list: updates first, then the rest by importance.</summary>
     public int SortGroup => Status switch
     {
-        RowStatus.Update => 0,
+        RowStatus.Update or RowStatus.WebUpdate => 0,
         RowStatus.Latest => 1,
         RowStatus.Unknown or RowStatus.Abandoned => 2,
         RowStatus.SelfUpdating or RowStatus.Game => 3,
@@ -89,6 +96,15 @@ public static class Classifier
         s = Regex.Replace(s, @"[,\s]+(версия|version|v)?\s*\d+(\.\d+)+.*$", "", RegexOptions.IgnoreCase);
         s = s.Replace("®", "").Replace("™", "").Trim(' ', '-', ',', '_');
         return s.Length >= 2 ? s : name;
+    }
+
+    public static bool IsMajor(string current, string available)
+    {
+        static List<long> P(string v) => Regex.Matches(v, @"\d+").Select(m => long.TryParse(m.Value, out var n) ? n : 0).ToList();
+        var a = P(current); var b = P(available);
+        if (a.Count == 0 || b.Count == 0) return false;
+        if (a[0] != b[0]) return b[0] > a[0];
+        return a[0] == 0 && a.Count > 1 && b.Count > 1 && b[1] > a[1];
     }
 
     /// <summary>Compares dotted versions number by number ("1.10" > "1.9"). Returns &gt;0 when a is newer.</summary>
