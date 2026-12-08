@@ -632,6 +632,9 @@ public sealed class MainForm : Form
         int px = LogicalToDeviceUnits(20);
         var il = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(px, px) };
         foreach (var (k, b) in _state.IconsByKey) il.Images.Add(k, b);
+        // Create the native image list right away: it copies the pictures now,
+        // so later Dispose of a source bitmap can't break it.
+        _ = il.Handle;
         var old = _images;
         _images = il;
         _imagesVersion = _state.IconsVersion;
@@ -644,7 +647,10 @@ public sealed class MainForm : Form
         if (key != null && _images!.Images.ContainsKey(key)) return key;
         var t = "tile:" + name;
         if (!_images!.Images.ContainsKey(t))
-            using (var tile = Icons.Tile(name)) _images.Images.Add(t, tile);
+        {
+            if (!_tiles.TryGetValue(name, out var tile)) _tiles[name] = tile = Icons.Tile(name);
+            _images.Images.Add(t, tile); // tile stays alive in _tiles
+        }
         return t;
     }
 

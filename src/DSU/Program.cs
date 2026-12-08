@@ -52,6 +52,9 @@ static class Program
         try
         {
             ApplicationConfiguration.Initialize();
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, e) => ReportError(e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) LogError(ex); };
             Application.Run(new TrayContext(startHidden: args.Contains("--minimized")));
         }
         finally
@@ -59,6 +62,28 @@ static class Program
             try { mutex.ReleaseMutex(); } catch { }
         }
         return 0;
+    }
+
+    static bool _errorShown;
+
+    static void LogError(Exception ex)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Settings.DataDir, "errors.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] DSU {SelfUpdate.DisplayVersion}\n{ex}\n\n");
+        }
+        catch { }
+    }
+
+    /// <summary>Unexpected error: write it to DSU-data\errors.log and say so once, instead of the .NET crash window.</summary>
+    static void ReportError(Exception ex)
+    {
+        LogError(ex);
+        if (_errorShown) return;
+        _errorShown = true;
+        MessageBox.Show(Loc.F("err_unexpected", ex.Message, Path.Combine(Settings.DataDir, "errors.log")),
+            Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     /// <summary>Other running DIMEX Software Updater copies with a lower version than this one.</summary>

@@ -270,7 +270,7 @@ public sealed class AppState
             });
             foreach (var it in items)
                 it.IconKey = apps.FirstOrDefault(a => icons.ContainsKey(a.Key) && Scanner.SameApp(a.Name, it.Name))?.Key;
-            foreach (var (k, b) in oldIcons) if (!icons.ContainsKey(k)) b.Dispose();
+            // Old bitmaps are not disposed here: the window may still be showing one (progress panel).
             IconsByKey = icons;
             IconsVersion++;
 

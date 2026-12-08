@@ -102,6 +102,8 @@ public static class Loc
 
         ["err_no_winget"] = ("winget не найден. Установите «Установщик приложений» (App Installer) из Microsoft Store.",
                              "winget nu a fost găsit. Instalați „App Installer” din Microsoft Store."),
+        ["err_unexpected"] = ("Произошла ошибка: {0}\n\nDSU продолжит работу. Подробности записаны в файл:\n{1}\n\nПришлите его, если ошибка повторится.",
+                              "A apărut o eroare: {0}\n\nDSU continuă să funcționeze. Detaliile sunt în fișierul:\n{1}\n\nTrimiteți-l dacă eroarea se repetă."),
         ["err_check"] = ("Ошибка проверки: {0}", "Eroare la verificare: {0}"),
 
         // Explanations (journal "What" column)
