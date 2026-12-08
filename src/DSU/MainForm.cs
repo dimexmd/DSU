@@ -84,11 +84,13 @@ public sealed class MainForm : Form
         if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            var action = _state.Settings.CloseAction;
-            if (action != "exit" && action != "tray") action = AskCloseAction();
-            SaveWindow();
-            if (action == "exit") BeginInvoke(new Action(_tray.ExitApp));
-            else if (action == "tray") Hide();
+            // ✕ = exit (with a question unless "don't ask" was chosen). Tray is the _ button.
+            var action = _state.Settings.CloseAction == "exit" ? "exit" : AskCloseAction();
+            if (action == "exit")
+            {
+                SaveWindow();
+                BeginInvoke(new Action(_tray.ExitApp));
+            }
             return;
         }
         base.OnFormClosing(e);
@@ -149,7 +151,6 @@ public sealed class MainForm : Form
     string AskCloseAction()
     {
         var exit = new TaskDialogButton(Loc.T("close_exit"));
-        var tray = new TaskDialogButton(Loc.T("close_tray"));
         var cancel = new TaskDialogButton(Loc.T("close_cancel"));
         var remember = new TaskDialogVerificationCheckBox(Loc.T("close_remember"));
         var page = new TaskDialogPage
@@ -157,13 +158,13 @@ public sealed class MainForm : Form
             Caption = Loc.T("app_title"),
             Heading = Loc.T("close_heading"),
             Text = Loc.T("close_text"),
-            Buttons = { exit, tray, cancel },
-            DefaultButton = tray,
+            Buttons = { exit, cancel },
+            DefaultButton = exit,
             Verification = remember,
             Icon = TaskDialogIcon.Information,
         };
         var r = TaskDialog.ShowDialog(this, page);
-        string action = r == exit ? "exit" : r == tray ? "tray" : "cancel";
+        string action = r == exit ? "exit" : "cancel";
         if (action != "cancel" && remember.Checked)
         {
             _state.Settings.CloseAction = action;
@@ -837,8 +838,8 @@ public sealed class MainForm : Form
         // ✕ behaviour
         p.Controls.Add(Caption("set_close"));
         var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        var closeKeys = new[] { "ask", "exit", "tray" };
-        close.Items.AddRange(new object[] { Loc.T("set_close_ask"), Loc.T("set_close_exit"), Loc.T("set_close_tray") });
+        var closeKeys = new[] { "ask", "exit" };
+        close.Items.AddRange(new object[] { Loc.T("set_close_ask"), Loc.T("set_close_exit") });
         close.SelectedIndex = Math.Max(0, Array.IndexOf(closeKeys, s.CloseAction));
         close.SelectedIndexChanged += (_, _) => { s.CloseAction = closeKeys[close.SelectedIndex]; s.Save(); };
         p.Controls.Add(close);

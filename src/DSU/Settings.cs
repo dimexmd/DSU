@@ -9,7 +9,7 @@ public sealed class Settings
     public int CheckIntervalHours { get; set; } = 6;
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;
-    /// <summary>What the window's ✕ does: "ask", "exit" or "tray".</summary>
+    /// <summary>The window's ✕ exits DSU: "ask" first or "exit" right away.</summary>
     public string CloseAction { get; set; } = "ask";
     /// <summary>Window position/size (x, y, width, height) and whether it was maximized.</summary>
     public int[]? WindowBounds { get; set; }
