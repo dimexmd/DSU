@@ -209,7 +209,20 @@ public sealed class MainForm : Form
         _list.BorderStyle = BorderStyle.FixedSingle;
         _list.ContextMenuStrip = _menu;
         _list.DoubleClick += async (_, _) => { if (_view == View.Updates) await UpdateItems(SelectedItems()); };
-        _list.ColumnClick += (_, e) => SortBy(e.Column);
+        _list.ColumnClick += (_, e) => { if (e.Column != _btnColumn) SortBy(e.Column); };
+        // "Обновить" button inside each row (last column), drawn by us.
+        _list.OwnerDraw = true;
+        _list.DrawColumnHeader += (_, e) => e.DrawDefault = true;
+        _list.DrawItem += (_, _) => { };
+        _list.DrawSubItem += DrawSubItem;
+        _list.MouseClick += async (_, e) =>
+        {
+            if (_btnColumn < 0 || e.Button != MouseButtons.Left) return;
+            var hit = _list.HitTest(e.Location);
+            if (hit.Item?.Tag is UpdateItem it && hit.SubItem != null &&
+                hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn && CanUpdate(it))
+                await UpdateItems(new List<UpdateItem> { it });
+        };
         _menu.Opening += (_, e) => BuildContextMenu(e);
 
         _settings.Dock = DockStyle.Fill;
@@ -322,7 +335,8 @@ public sealed class MainForm : Form
         {
             case View.Updates:
             case View.Ignored:
-                AddCols(("col_name", 340), ("col_installed", 120), ("col_available", 120), ("col_source", 90), ("col_status", 330));
+                AddCols(("col_name", 330), ("col_installed", 115), ("col_available", 115), ("col_source", 80), ("col_status", 260));
+                if (v == View.Updates) AddCols(("col_action", 112));
                 break;
             case View.All:
             case View.Unknown:
@@ -332,6 +346,7 @@ public sealed class MainForm : Form
                 AddCols(("col_name", 230), ("col_time", 130), ("col_method", 80), ("col_what", 460), ("col_result", 100));
                 break;
         }
+        _btnColumn = v == View.Updates ? 5 : -1;
         _list.EndUpdate();
         RefreshAll();
     }
@@ -478,7 +493,7 @@ public sealed class MainForm : Form
                     var status = it.State == UpdState.Available ? "" : Loc.T("st_" + it.State);
                     if (it.Note.Length > 0 && it.State != UpdState.Waiting) status = it.State == UpdState.Failed ? it.Note : $"{status} — {it.Note}";
                     if (it.State == UpdState.SelfUpdating) status = Loc.T("x_self_skip");
-                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status }) { Tag = it, ImageKey = ImageFor(it.IconKey, it.Name) };
+                    var row = new ListViewItem(new[] { it.Name, it.Current, it.Available, it.Source, status, "" }) { Tag = it, ImageKey = ImageFor(it.IconKey, it.Name) };
                     row.ForeColor = it.State switch
                     {
                         UpdState.Waiting or UpdState.Queued => Orange,
@@ -558,6 +573,51 @@ public sealed class MainForm : Form
 
     List<UpdateItem> SelectedItems() =>
         _list.SelectedItems.Cast<ListViewItem>().Select(r => r.Tag).OfType<UpdateItem>().ToList();
+
+    // ---- row button ----------------------------------------------------------------------
+
+    int _btnColumn = -1;
+
+    bool CanUpdate(UpdateItem it) =>
+        !it.Ignored && it.State is UpdState.Available or UpdState.Failed && !_state.JobRunning && !_state.Checking;
+
+    void DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        if (e.ColumnIndex != _btnColumn || e.Item?.Tag is not UpdateItem it)
+        {
+            e.DrawDefault = true;
+            return;
+        }
+        var g = e.Graphics;
+        using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
+            g.FillRectangle(bg, e.Bounds);
+        if (!CanUpdate(it)) return;
+
+        int h = Math.Min(e.Bounds.Height - 4, LogicalToDeviceUnits(24));
+        var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - h) / 2, e.Bounds.Width - 14, h);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var path = RoundRect(r, LogicalToDeviceUnits(4)))
+        using (var fill = new SolidBrush(Color.White))
+        using (var pen = new Pen(Color.FromArgb(201, 205, 212)))
+        {
+            g.FillPath(fill, path);
+            g.DrawPath(pen, path);
+        }
+        TextRenderer.DrawText(g, Loc.T("menu_update"), _list.Font, r, Color.FromArgb(27, 29, 33),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
+    static System.Drawing.Drawing2D.GraphicsPath RoundRect(Rectangle r, int rad)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        int d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
 
     // ---- sorting --------------------------------------------------------------------------
 
@@ -695,17 +755,19 @@ public sealed class MainForm : Form
         p.Controls.Add(Check("set_autostart", s.AutoStart, v => { s.AutoStart = v; Settings.ApplyAutoStart(v); }));
         p.Controls.Add(Check("set_notify", s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
         p.Controls.Add(Check("set_selfupd", s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
+        p.Controls.Add(Check("set_testbuilds", s.TestBuilds, v => s.TestBuilds = v));
 
         var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
         var selfBtn = new Button { Text = Loc.T("btn_self_check") };
         StyleButton(selfBtn, primary: false);
         selfBtn.Margin = new Padding(0);
-        var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(10, 9, 0, 0) };
+        var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(10, 9, 0, 0), Text = _state.SelfStatus };
         selfBtn.Click += async (_, _) =>
         {
             selfBtn.Enabled = false;
+            selfLbl.Text = "…";
             bool found = await _state.CheckSelfAsync();
-            selfLbl.Text = found ? Loc.F("self_new", _state.NewDsu!.Tag) : Loc.T("self_latest");
+            selfLbl.Text = _state.SelfStatus;
             selfBtn.Enabled = true;
             if (found) await ApplySelfUpdateAsk();
         };

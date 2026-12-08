@@ -1,6 +1,6 @@
 name: Build
 
-# Push to main → test build (artifact "DSU-test-N" with DSU.exe and DSU-full.exe).
+# Push to main → test build: pre-release "vX.Y.Z-test.N" with DSU.exe and DSU-full.exe.
 # Tag vX.Y.Z → the same two files are published as a GitHub release (DSU updates itself from it).
 on:
   push:
@@ -26,7 +26,9 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $b = "release" } else { $b = "test-${{ github.run_number }}" }
+          $v = ([xml](Get-Content src/DSU/DSU.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           "build=$b" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Publish DSU.exe (needs .NET 10 Desktop Runtime)
         run: >
@@ -53,6 +55,18 @@ jobs:
         with:
           name: DSU-${{ steps.label.outputs.build }}
           path: dist/*
+
+      # Test build → GitHub pre-release: direct download links, and DSU can update itself to it
+      # (setting "Получать тестовые версии DSU").
+      - name: Test pre-release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.label.outputs.version }}-test.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: DSU ${{ steps.label.outputs.version }} (тест ${{ github.run_number }})
+          prerelease: true
+          files: dist/*
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')

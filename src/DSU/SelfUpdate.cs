@@ -42,22 +42,40 @@ public static class SelfUpdate
         return c;
     }
 
-    /// <summary>Returns the newer release, or null if we're up to date.</summary>
-    public static async Task<Release?> CheckAsync(CancellationToken ct = default)
+    public enum CheckResult { NewVersion, UpToDate, NoReleases }
+
+    static readonly System.Text.RegularExpressions.Regex TagVer = new(@"^v?(\d+)\.(\d+)\.(\d+)");
+
+    /// <summary>
+    /// Looks at the releases of dimexmd/dsu. With <paramref name="includeTest"/> test builds
+    /// (pre-releases "vX.Y.Z-test.N") count too. Network errors are thrown.
+    /// </summary>
+    public static async Task<(CheckResult result, Release? release)> CheckAsync(bool includeTest, CancellationToken ct = default)
     {
         using var http = NewClient();
-        var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", ct);
-        using var doc = JsonDocument.Parse(json);
-        var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
-        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) return null;
-        string? asset = null;
-        foreach (var a in doc.RootElement.GetProperty("assets").EnumerateArray())
-            if (string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase))
-                asset = a.GetProperty("browser_download_url").GetString();
-        var page = doc.RootElement.GetProperty("html_url").GetString() ?? $"https://github.com/{Repo}/releases";
+        var resp = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=20", ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+
+        Release? best = null;
+        foreach (var r in doc.RootElement.EnumerateArray())
+        {
+            if (r.GetProperty("draft").GetBoolean()) continue;
+            if (r.GetProperty("prerelease").GetBoolean() && !includeTest) continue;
+            var tag = r.GetProperty("tag_name").GetString() ?? "";
+            var m = TagVer.Match(tag);
+            if (!m.Success) continue;
+            var ver = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+            string? asset = null;
+            foreach (var a in r.GetProperty("assets").EnumerateArray())
+                if (string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase))
+                    asset = a.GetProperty("browser_download_url").GetString();
+            var page = r.GetProperty("html_url").GetString() ?? $"https://github.com/{Repo}/releases";
+            if (best == null || ver > best.Version) best = new Release(ver, tag, asset, page);
+        }
+        if (best == null) return (CheckResult.NoReleases, null);
         var cur = new Version(Current.Major, Current.Minor, Math.Max(0, Current.Build));
-        var nv = new Version(ver.Major, ver.Minor, Math.Max(0, ver.Build));
-        return nv > cur ? new Release(nv, tag, asset, page) : null;
+        return best.Version > cur ? (CheckResult.NewVersion, best) : (CheckResult.UpToDate, null);
     }
 
     /// <summary>

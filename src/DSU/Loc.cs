@@ -127,6 +127,10 @@ public static class Loc
         ["btn_self_update"] = ("Обновить DSU", "Actualizează DSU"),
         ["btn_self_check"] = ("Проверить обновления DSU", "Verifică actualizările DSU"),
         ["self_latest"] = ("У вас последняя версия", "Aveți ultima versiune"),
+        ["self_none"] = ("Релизов DSU на GitHub пока нет", "Încă nu există versiuni DSU pe GitHub"),
+        ["self_err"] = ("Не удалось проверить: {0}", "Nu s-a putut verifica: {0}"),
+        ["set_testbuilds"] = ("Получать тестовые версии DSU", "Primește versiunile de test DSU"),
+        ["col_action"] = ("", ""),
         ["self_fail"] = ("Не удалось обновить DSU: {0}", "Nu s-a putut actualiza DSU: {0}"),
 
         ["job_running"] = ("Обновление {0} из {1}", "Actualizare {0} din {1}"),

@@ -10,6 +10,8 @@ public sealed class Settings
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;
     public bool CheckSelfUpdate { get; set; } = true;
+    /// <summary>Also take test builds (GitHub pre-releases) when DSU updates itself.</summary>
+    public bool TestBuilds { get; set; } = true;
     /// <summary>winget's main catalog.</summary>
     public bool SourceWinget { get; set; } = true;
     /// <summary>Microsoft Store apps (also through winget).</summary>

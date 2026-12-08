@@ -23,6 +23,8 @@ public sealed class AppState
     public bool Checking { get; private set; }
     public string? LastError { get; private set; }
     public SelfUpdate.Release? NewDsu { get; private set; }
+    /// <summary>Result of the last DSU self-check, readable (shown in settings).</summary>
+    public string SelfStatus { get; private set; } = "";
     public DateTime? NextCheck { get; set; }
 
     /// <summary>Program icons by InstalledApp.Key; loaded once and reused between checks.</summary>
@@ -198,11 +200,21 @@ public sealed class AppState
     {
         try
         {
-            NewDsu = await SelfUpdate.CheckAsync();
+            var (res, rel) = await SelfUpdate.CheckAsync(Settings.TestBuilds);
+            NewDsu = rel;
+            SelfStatus = res switch
+            {
+                SelfUpdate.CheckResult.NewVersion => Loc.F("self_new", rel!.Tag),
+                SelfUpdate.CheckResult.NoReleases => Loc.T("self_none"),
+                _ => Loc.T("self_latest"),
+            };
             Settings.LastSelfCheck = DateTime.Now;
             Settings.Save();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            SelfStatus = Loc.F("self_err", ex.Message);
+        }
         Raise();
         return NewDsu != null;
     }
