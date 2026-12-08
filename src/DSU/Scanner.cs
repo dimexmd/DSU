@@ -27,7 +27,36 @@ public static class Scanner
             foreach (var a in ScanPortable(folder))
                 if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
 
-        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return MergeDuplicates(list).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// One program often has two uninstall entries (e.g. 64-bit + 32-bit key, or a stale one
+    /// from an older version). Same name → one row: the newest version, with the folder,
+    /// icon and uninstaller taken from whichever entry has them.
+    /// </summary>
+    static IEnumerable<InstalledApp> MergeDuplicates(List<InstalledApp> list)
+    {
+        foreach (var g in list.GroupBy(a => (a.Name.Trim().ToLowerInvariant(), a.Scope == InstallScope.Portable)))
+        {
+            if (g.Count() == 1) { yield return g.First(); continue; }
+            var best = g.OrderByDescending(a => a.Version, Comparer<string>.Create(Classifier.CompareVersions))
+                        .ThenByDescending(a => !string.IsNullOrEmpty(a.InstallLocation)).First();
+            yield return new InstalledApp
+            {
+                Name = best.Name,
+                Version = best.Version,
+                Publisher = best.Publisher.Length > 0 ? best.Publisher : g.Select(a => a.Publisher).FirstOrDefault(p => p.Length > 0) ?? "",
+                Scope = best.Scope,
+                InstallLocation = !string.IsNullOrEmpty(best.InstallLocation) ? best.InstallLocation
+                    : g.Select(a => a.InstallLocation).FirstOrDefault(l => !string.IsNullOrEmpty(l)),
+                IconPath = !string.IsNullOrEmpty(best.IconPath) ? best.IconPath
+                    : g.Select(a => a.IconPath).FirstOrDefault(l => !string.IsNullOrEmpty(l)),
+                UninstallString = !string.IsNullOrEmpty(best.UninstallString) ? best.UninstallString
+                    : g.Select(a => a.UninstallString).FirstOrDefault(l => !string.IsNullOrEmpty(l)),
+                Recognized = g.Any(a => a.Recognized),
+            };
+        }
     }
 
     static void ReadRegistry(RegistryHive hive, RegistryView view, InstallScope scope, List<InstalledApp> list, HashSet<string> seen)
