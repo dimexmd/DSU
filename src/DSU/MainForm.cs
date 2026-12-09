@@ -43,6 +43,11 @@ public sealed class MainForm : Form
     readonly BufferedListView _list = new();
     readonly Panel _listHost = new() { Dock = DockStyle.Fill };
     readonly CheckOverlay _overlay = new() { Dock = DockStyle.Fill };
+    readonly LinkLabel _empty = new()
+    {
+        AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+        BackColor = Color.White, Visible = false, LinkBehavior = LinkBehavior.HoverUnderline,
+    };
     readonly ContextMenuStrip _menu = new();
     readonly Panel _progress = new();
     readonly PictureBox _progIcon = new();
@@ -357,7 +362,7 @@ public sealed class MainForm : Form
         // search
         _toolbar.Dock = DockStyle.Top;
         _toolbar.Height = 42;
-        _search.TextChanged += (_, _) => RefreshList();
+        _search.TextChanged += (_, _) => RefreshAll();   // tab counts follow the search too
         // one row: filters on the left, "Проверить сейчас" + "Обновить все" on the right
         var actions = new FlowLayoutPanel
         {
@@ -516,6 +521,9 @@ public sealed class MainForm : Form
         // the list and, over it, the "checking…" overlay
         _listHost.Controls.Add(_list);
         _listHost.Controls.Add(_overlay);
+        // "nothing found" message over an empty list while searching; the link clears the search
+        _empty.LinkClicked += (_, _) => { _search.Clear(); _search.Focus(); };
+        _listHost.Controls.Add(_empty);
         _overlay.BringToFront();
         main.Controls.Add(_listHost);
         main.Controls.Add(_settings);
@@ -661,10 +669,17 @@ public sealed class MainForm : Form
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
         SetNav(View.About, "nav_about", null);
-        _filterButtons[Filter.All].Text = Loc.F("flt_all", _rows.Count - ign);
-        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", upd);
-        _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", unk);
-        _filterButtons[Filter.Ignored].Text = Loc.F("flt_ignored", ign);
+        // with a search: "visible / total" on each tab
+        var q = _search.Text.Trim();
+        bool searching = q.Length > 0;
+        bool M(ProgramRow r) => r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+        string N(int total, Func<ProgramRow, bool> inTab) =>
+            searching ? $"{_rows.Count(r => inTab(r) && M(r))}/{total}" : total.ToString();
+        _filterButtons[Filter.All].Text = Loc.F("flt_all", N(_rows.Count - ign,
+            r => r.Status != RowStatus.Ignored && !_hiddenStatuses.Contains(r.Status)));
+        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", N(upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate));
+        _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", N(unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned));
+        _filterButtons[Filter.Ignored].Text = Loc.F("flt_ignored", N(ign, r => r.Status == RowStatus.Ignored));
 
         _navFooter.Text = _state.NextCheck is { } n ? Loc.F("next_check", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm")) : "";
 
@@ -1015,6 +1030,18 @@ public sealed class MainForm : Form
         foreach (ListViewItem r in _list.Items)
             if (selected.Contains(KeyOf(r.Tag))) r.Selected = true;
         _list.EndUpdate();
+        bool nothing = _view == View.Programs && _list.Items.Count == 0 && _search.Text.Trim().Length > 0;
+        if (nothing)
+        {
+            var msg = Loc.F("search_none", _search.Text.Trim());
+            var link = Loc.T("search_clear");
+            _empty.Text = msg + "\n\n" + link;
+            _empty.LinkArea = new LinkArea(msg.Length + 2, link.Length);
+            _empty.ForeColor = Muted;
+            _empty.Font = new Font("Segoe UI", 11f);
+        }
+        _empty.Visible = nothing;
+        if (nothing) _empty.BringToFront();
     }
 
     /// <summary>Rebuilds the icon list only after a new check brought new icons.</summary>

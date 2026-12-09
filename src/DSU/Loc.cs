@@ -85,6 +85,8 @@ public static class Loc
         ["flt_on"] = ("фильтр", "filtru"),
         ["flt_show_all"] = ("Показать все", "Arată tot"),
         ["flt_hide_all"] = ("Снять все", "Debifează tot"),
+        ["search_none"] = ("Ничего не найдено по «{0}»", "Nu s-a găsit nimic pentru „{0}”"),
+        ["search_clear"] = ("Очистить поиск", "Șterge căutarea"),
         ["nav_about"] = ("О программе", "Despre program"),
         ["hdr_about"] = ("О программе", "Despre program"),
         ["about_what"] = ("Проверяет обновления установленных программ и ставит их по очереди: winget, Microsoft Store, сопоставленные вручную программы. Отмечает компоненты, игры, программы, которые обновляются сами, и те, что больше не поддерживаются.",
