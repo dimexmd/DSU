@@ -59,16 +59,18 @@ public sealed class AppState
 
     // ---- self-updating / ignore ---------------------------------------------------------
 
-    public bool IsSelfUpdating(string id) =>
+    /// <summary>By winget id, and also by program name (Viber, Chrome… whatever id winget gives them).</summary>
+    public bool IsSelfUpdating(string id, string name = "") =>
         Settings.SelfUpdatingExtra.Contains(id, Cmp) ||
-        (BuiltInSelfUpdating.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase)) &&
+        ((BuiltInSelfUpdating.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase)) ||
+          (name.Length > 0 && Classifier.IsSelfUpdatingName(name))) &&
          !Settings.SelfUpdatingRemoved.Contains(id, Cmp));
 
     public void SetSelfUpdating(UpdateItem it, bool on)
     {
         Settings.SelfUpdatingExtra.RemoveAll(x => Cmp.Equals(x, it.Id));
         Settings.SelfUpdatingRemoved.RemoveAll(x => Cmp.Equals(x, it.Id));
-        bool builtIn = BuiltInSelfUpdating.Any(p => it.Id.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        bool builtIn = BuiltInSelfUpdating.Any(p => it.Id.StartsWith(p, StringComparison.OrdinalIgnoreCase)) || Classifier.IsSelfUpdatingName(it.Name);
         if (on && !builtIn) Settings.SelfUpdatingExtra.Add(it.Id);
         if (!on && builtIn) Settings.SelfUpdatingRemoved.Add(it.Id);
         Settings.Save();
@@ -190,7 +192,7 @@ public sealed class AppState
                             Name = e.Name.TrimEnd('…'), Id = e.Id, Current = e.Version, Available = e.Available,
                             Source = e.Source.Length > 0 ? e.Source : "winget",
                             IconKey = r.App?.Key ?? r.Item?.IconKey,
-                            State = IsSelfUpdating(e.Id) ? UpdState.SelfUpdating : UpdState.Available,
+                            State = IsSelfUpdating(e.Id, e.Name) ? UpdState.SelfUpdating : UpdState.Available,
                             Ignored = Settings.Ignored.Contains(e.Id, Cmp),
                             Skipped = Settings.SkippedVersions.TryGetValue(e.Id, out var sv) && sv == e.Available,
                         });
@@ -324,6 +326,8 @@ public sealed class AppState
             foreach (var i in c.Items)
             {
                 if (i.State is not (UpdState.SelfUpdating or UpdState.Failed)) i.State = UpdState.Available;
+                if (IsSelfUpdating(i.Id, i.Name)) i.State = UpdState.SelfUpdating;
+                else if (i.State == UpdState.SelfUpdating) i.State = UpdState.Available;
                 i.Ignored = Settings.Ignored.Contains(i.Id, Cmp);
                 i.Skipped = Settings.SkippedVersions.TryGetValue(i.Id, out var sv) && sv == i.Available;
             }
@@ -454,7 +458,7 @@ public sealed class AppState
                     Current = u.Version,
                     Available = u.Available,
                     Source = u.Source.Length > 0 ? u.Source : "winget",
-                    State = IsSelfUpdating(u.Id) ? UpdState.SelfUpdating : UpdState.Available,
+                    State = IsSelfUpdating(u.Id, u.Name) ? UpdState.SelfUpdating : UpdState.Available,
                     Ignored = Settings.Ignored.Contains(u.Id, Cmp),
                     Skipped = Settings.SkippedVersions.TryGetValue(u.Id, out var sv) && sv == u.Available,
                 };
