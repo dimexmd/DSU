@@ -14,7 +14,7 @@ public sealed class AppState
     {
         "Anthropic.Claude", "Google.Chrome", "Microsoft.Edge", "Microsoft.EdgeWebView2Runtime",
         "Mozilla.Firefox", "Discord.Discord", "Spotify.Spotify", "Microsoft.Teams", "Opera.Opera",
-        "Brave.Brave", "Telegram.TelegramDesktop", "Valve.Steam", "Microsoft.OneDrive",
+        "Brave.Brave", "Telegram.TelegramDesktop", "Valve.Steam", "Microsoft.OneDrive", "Rakuten.Viber",
     };
 
     public Settings Settings { get; } = Settings.Load();

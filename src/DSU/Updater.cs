@@ -44,6 +44,8 @@ public static class Updater
             report(new JobEvent { Id = it.Id, State = UpdState.Running });
 
             bool waitedForBusy = false;
+            var opts = it.Options;
+            var scopesToTry = new Queue<string>(new[] { "user", "machine" });
             for (int attempt = 0; ; attempt++)
             {
                 // 1) Don't even start while another installer is running.
@@ -61,13 +63,24 @@ public static class Updater
 
                 // 2) Install.
                 var tracker = new ProgressTracker(it.Id, report);
-                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, it.Options, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, it.Options), InstallTimeout, ct, tracker.OnSegment);
+                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts), InstallTimeout, ct, tracker.OnSegment);
                 var (outcome, what, arg) = Winget.Explain(code, output);
 
                 if (outcome == Winget.Outcome.Ok)
                 {
-                    report(new JobEvent { Id = it.Id, State = UpdState.Done, What = waitedForBusy && what == "x_ok" ? "x_busy_ok" : what });
+                    var done = waitedForBusy && what == "x_ok" ? "x_busy_ok"
+                        : opts.Scope != it.Options.Scope && what == "x_ok" ? "x_ok_scope" : what;
+                    report(new JobEvent { Id = it.Id, State = UpdState.Done, What = done, Arg = done == "x_ok_scope" ? ScopeName(opts.Scope) : "" });
                     break;
+                }
+                // "no applicable update": often the program was installed for the user and winget looks
+                // for a machine-wide installer (or the other way round). Try the other install type once each.
+                if (what == "x_noapplicable" && it.Options.Scope == "" && scopesToTry.Count > 0)
+                {
+                    var scope = scopesToTry.Dequeue();
+                    opts = new PackageOptions { Scope = scope, Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };
+                    report(new JobEvent { Id = it.Id, State = UpdState.Running, What = "x_try_scope", Arg = ScopeName(scope) });
+                    continue;
                 }
                 if (outcome == Winget.Outcome.Busy && attempt < MaxBusyRetries)
                 {
@@ -116,6 +129,8 @@ public static class Updater
         }
         return set;
     }
+
+    static string ScopeName(string scope) => Loc.T(scope == "user" ? "opt_scope_user" : "opt_scope_machine");
 
     /// <summary>Turns winget's redrawn progress bar into "download N%" / "install" events.</summary>
     sealed class ProgressTracker(string id, Action<JobEvent> report)
