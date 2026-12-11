@@ -6,6 +6,9 @@ on:
   push:
     branches: [nvidia-driver-check]
 
+permissions:
+  contents: write
+
 jobs:
   preview:
     runs-on: windows-latest
@@ -44,8 +47,13 @@ jobs:
           $p = Start-Process out/DSU.exe -PassThru
           foreach ($t in 1..12) { Start-Sleep 20; Shot ("t{0:00}" -f ($t * 20)) }
           Get-Content out/DSU-data/cache.json -Raw | Select-String -Pattern '"Nvidia":\{[^}]*\}' | ForEach-Object { $_.Matches.Value }
-      - uses: actions/upload-artifact@v4
+      - name: Save screenshots to branch preview-shots
         if: always()
-        with:
-          name: preview-shots
-          path: shots/*
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan preview-shots
+          git rm -rfq --cached .
+          git add -f shots/*.png
+          git commit -qm "preview screenshots ${{ github.run_number }}"
+          git push -f origin preview-shots
