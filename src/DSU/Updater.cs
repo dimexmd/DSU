@@ -77,7 +77,8 @@ public static class Updater
                     var done = what != "x_ok" ? what
                         : waitedForBusy ? "x_busy_ok"
                         : install && !it.Install ? "x_ok_install"
-                        : opts.Scope != it.Options.Scope ? "x_ok_scope" : what;
+                        : opts.Scope == it.Options.Scope ? what
+                        : opts.Scope == "" ? "x_ok_auto" : "x_ok_scope";
                     report(new JobEvent { Id = it.Id, State = UpdState.Done, What = done, Arg = done == "x_ok_scope" ? ScopeName(opts.Scope) : "" });
                     break;
                 }

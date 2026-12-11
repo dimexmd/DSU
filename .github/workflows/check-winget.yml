@@ -115,10 +115,10 @@ jobs:
           $p = Start-Process out/DSU.exe -PassThru
           Start-Sleep 90
           [W]::Click(102, 229, $false); Start-Sleep 3; Shot "1-zhurnal"
-          [W]::Click(600, 500, $false); Keys "{HOME}"; Keys "+{F10}"; Start-Sleep 1; Shot "2-menyu"
-          Keys "{ENTER}"; Start-Sleep 2; Shot "3-podrobnosti"
-          Keys "{ENTER}"; Start-Sleep 1
-          [W]::Click(420, 199, $false); [W]::Click(420, 199, $false); Start-Sleep 2; Shot "4-dvoynoy-schelchok"
+          # newest line (the failed one) is the first row
+          [W]::Click(420, 157, $true); Start-Sleep 3; Shot "2-menyu"
+          Keys "{ESC}"; Start-Sleep 1
+          [W]::Click(420, 157, $false); [W]::Click(420, 157, $false); Start-Sleep 3; Shot "3-podrobnosti"
 
       - name: Save screenshots to branch preview-shots-winget
         if: always()
