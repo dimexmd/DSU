@@ -15,7 +15,8 @@ $job | ConvertTo-Json -Depth 5 | Set-Content $jobFile -Encoding utf8
 $p = Start-Process -FilePath (Resolve-Path $Exe) -ArgumentList '--worker', "`"$jobFile`"" -PassThru -Wait
 "worker exit: $($p.ExitCode)"
 Get-Content $progress | Where-Object { $_ -and $_ -notmatch '"Phase":"(download|install)"' }
-$ver = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\7-Zip' -ErrorAction SilentlyContinue).DisplayVersion
+$ver = (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty |
+        Where-Object { $_.DisplayName -like '7-Zip*' } | Sort-Object { [version]$_.DisplayVersion } -Descending | Select-Object -First 1).DisplayVersion
 "7-Zip version now: $ver"
 $done = Get-Content $progress | Where-Object { $_ -match '"State":4' }
 if (-not $done -or $ver -notlike "$Expect*") { throw "update did not finish as expected" }

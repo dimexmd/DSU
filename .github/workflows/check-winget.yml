@@ -27,6 +27,8 @@ jobs:
       - name: Install old 7-Zip for all users
         shell: pwsh
         run: |
+          # the runner image already has the newest 7-Zip: remove it first
+          winget uninstall --id 7zip.7zip --exact --all-versions --silent --accept-source-agreements --disable-interactivity
           winget install --id 7zip.7zip --exact --version 26.04 --installer-type exe --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           winget list --id 7zip.7zip --exact --disable-interactivity
 
@@ -37,6 +39,7 @@ jobs:
           $c = $LASTEXITCODE
           "exit code: 0x{0:X8}" -f $c
           if ($c -ne -1978335212) { Write-Warning "expected 0x8A150014" }
+          exit 0
 
       - name: Case 1 - DSU worker, "only for me" set on a program installed for all users
         shell: pwsh
@@ -45,7 +48,8 @@ jobs:
       - name: Case 2 - winget can't link the installed program at all
         shell: pwsh
         run: |
-          winget install --id 7zip.7zip --exact --version 26.04 --installer-type exe --scope machine --silent --force --accept-package-agreements --accept-source-agreements --disable-interactivity
+          winget uninstall --id 7zip.7zip --exact --all-versions --silent --accept-source-agreements --disable-interactivity
+          winget install --id 7zip.7zip --exact --version 26.04 --installer-type exe --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           # hide the link: rename the uninstall entry, the way odd installers register themselves
           $u = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
           Copy-Item "$u\7-Zip" "$u\SevenZipTest" -Recurse
@@ -53,4 +57,5 @@ jobs:
           Set-ItemProperty "$u\SevenZipTest" DisplayName 'Seven Zip Test'
           winget upgrade --id 7zip.7zip --exact --source winget --silent --include-unknown --accept-package-agreements --accept-source-agreements --disable-interactivity
           "plain upgrade exit code: 0x{0:X8}" -f $LASTEXITCODE
+          $global:LASTEXITCODE = 0
           ./check/run-job.ps1 -Exe out/DSU.exe -Scope "" -Expect "26.06"
