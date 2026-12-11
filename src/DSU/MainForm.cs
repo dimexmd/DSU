@@ -422,6 +422,7 @@ public sealed class MainForm : Form
         // double-click: program card (with "Обновить" inside when there is an update)
         _list.DoubleClick += async (_, _) =>
         {
+            if (_view == View.Log) { ShowJournalDetail(); return; }
             if (_view != View.Programs || SelectedRows() is not { Count: 1 } one) return;
             var r = one[0];
             var (status, _, _) = StatusOf(r);
@@ -1255,11 +1256,26 @@ public sealed class MainForm : Form
         return r switch { DialogResult.Yes => true, DialogResult.No => false, _ => null };
     }
 
+    /// <summary>Journal: what winget ran and printed for a failed update (double-click or menu).</summary>
+    void ShowJournalDetail()
+    {
+        if (_list.SelectedItems.Count != 1 || _list.SelectedItems[0].Tag is not JournalEntry { Detail.Length: > 0 } j) return;
+        var what = j.What.Length > 0 ? Loc.F(j.What, j.Arg) : "";
+        MessageBox.Show(this, what + "\r\n\r\n" + j.Detail, j.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
     void BuildContextMenu(System.ComponentModel.CancelEventArgs e)
     {
         _menu.Items.Clear();
         var sel = _list.SelectedItems.Cast<ListViewItem>().ToList();
         if (sel.Count == 0) { e.Cancel = true; return; }
+        if (_view == View.Log)
+        {
+            if (sel.Count != 1 || sel[0].Tag is not JournalEntry { Detail.Length: > 0 } je) { e.Cancel = true; return; }
+            _menu.Items.Add(Loc.T("j_detail_show"), null, (_, _) => ShowJournalDetail());
+            _menu.Items.Add(Loc.T("j_detail_copy"), null, (_, _) => Clipboard.SetText(je.Name + "\r\n" + je.Detail));
+            return;
+        }
 
         var rowsSel = SelectedRows();
         if (rowsSel.Count == 0) { e.Cancel = true; return; }

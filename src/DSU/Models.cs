@@ -61,6 +61,8 @@ public sealed class JobEvent
     public string Phase { get; set; } = "";
     /// <summary>Download percent, -1 when unknown.</summary>
     public int Percent { get; set; } = -1;
+    /// <summary>On failure: the winget command and the last lines it printed (shown in the journal).</summary>
+    public string Detail { get; set; } = "";
 }
 
 public sealed class Job
@@ -79,6 +81,8 @@ public sealed class JobItem
     /// <summary>true = "winget install --id" (mapped program), false = "winget upgrade".</summary>
     public bool Install { get; set; }
     public PackageOptions Options { get; set; } = new();
+    /// <summary>Where the program is installed by the registry: "machine", "user" or "" (unknown).</summary>
+    public string InstalledScope { get; set; } = "";
 }
 
 /// <summary>Per-program install settings ("Параметры обновления").</summary>

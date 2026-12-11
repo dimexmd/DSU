@@ -45,8 +45,11 @@ public static class Updater
 
             bool waitedForBusy = false;
             var opts = it.Options;
-            var scopesToTry = new Queue<string>(new[] { "user", "machine" });
-            for (int attempt = 0; ; attempt++)
+            bool install = it.Install;
+            // Install types already tried ("" = as winget decides).
+            var tried = new HashSet<string> { opts.Scope };
+            (string what, string arg, string detail)? firstFail = null;
+            for (int busyRetries = 0; ;)
             {
                 // 1) Don't even start while another installer is running.
                 var waited = TimeSpan.Zero;
@@ -63,39 +66,72 @@ public static class Updater
 
                 // 2) Install.
                 var tracker = new ProgressTracker(it.Id, report);
-                var (code, output) = await Winget.RunAsync(it.Install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts), InstallTimeout, ct, tracker.OnSegment);
+                var args = install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts);
+                var (code, output) = await Winget.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
                 var (outcome, what, arg) = Winget.Explain(code, output);
+                // For "install" this code means the id is not in the catalog at all.
+                if (install && what == "x_notinstalled") what = "x_nopackage";
 
                 if (outcome == Winget.Outcome.Ok)
                 {
-                    var done = waitedForBusy && what == "x_ok" ? "x_busy_ok"
-                        : opts.Scope != it.Options.Scope && what == "x_ok" ? "x_ok_scope" : what;
+                    var done = what != "x_ok" ? what
+                        : waitedForBusy ? "x_busy_ok"
+                        : install && !it.Install ? "x_ok_install"
+                        : opts.Scope == it.Options.Scope ? what
+                        : opts.Scope == "" ? "x_ok_auto" : "x_ok_scope";
                     report(new JobEvent { Id = it.Id, State = UpdState.Done, What = done, Arg = done == "x_ok_scope" ? ScopeName(opts.Scope) : "" });
                     break;
                 }
-                // "no applicable update": often the program was installed for the user and winget looks
-                // for a machine-wide installer (or the other way round). Try the other install type once each.
-                if (what == "x_noapplicable" && it.Options.Scope == "" && scopesToTry.Count > 0)
-                {
-                    var scope = scopesToTry.Dequeue();
-                    opts = new PackageOptions { Scope = scope, Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };
-                    report(new JobEvent { Id = it.Id, State = UpdState.Running, What = "x_try_scope", Arg = ScopeName(scope) });
-                    continue;
-                }
-                if (outcome == Winget.Outcome.Busy && attempt < MaxBusyRetries)
+                if (outcome == Winget.Outcome.Busy && busyRetries < MaxBusyRetries)
                 {
                     // 3) Code 1618: another installation grabbed the installer. Wait and retry.
+                    busyRetries++;
                     waitedForBusy = true;
-                    report(new JobEvent { Id = it.Id, State = UpdState.Waiting, What = "x_busy_retry", Arg = (attempt + 2).ToString() });
+                    report(new JobEvent { Id = it.Id, State = UpdState.Waiting, What = "x_busy_retry", Arg = (busyRetries + 1).ToString() });
                     await Task.Delay(BusyRetryDelay, ct);
                     continue;
                 }
+                var detail = Winget.Detail(args, output);
+                firstFail ??= (what, arg, detail);
+
+                // 4) Wrong install type. "No applicable update": winget wants an installer of the other type.
+                // "No installed package found" (0x8A150014): the program isn't installed in the type that was asked
+                // for (e.g. "only for me" for a program installed for all users). A type the user chose by hand is
+                // kept for the first case (as before), but not for the second, where it is plainly wrong.
+                if (!install && (what is "x_noapplicable" or "x_notinstalled") &&
+                    (it.Options.Scope == "" || what == "x_notinstalled"))
+                {
+                    var next = ScopeOrder(it.InstalledScope).FirstOrDefault(sc => !tried.Contains(sc));
+                    if (next != null)
+                    {
+                        tried.Add(next);
+                        opts = new PackageOptions { Scope = next, Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };
+                        report(new JobEvent { Id = it.Id, State = UpdState.Running, What = "x_try_scope", Arg = ScopeName(next) });
+                        continue;
+                    }
+                }
+                // 5) winget never linked the installed program to this package, in any install type. The program is
+                // installed for all users, so "winget install" runs the new installer over it, the same way mapped
+                // programs are updated. Not for per-user programs: the admin helper may see another user's profile,
+                // and the copy could end up installed twice.
+                if (!install && what == "x_notinstalled" && it.InstalledScope == "machine")
+                {
+                    install = true;
+                    opts = new PackageOptions { Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };
+                    report(new JobEvent { Id = it.Id, State = UpdState.Running, What = "x_try_install" });
+                    continue;
+                }
+
+                // Report the first real error, not one that came from a retry with another install type.
+                var (fWhat, fArg, fDetail) = (what is "x_noapplicable" or "x_notinstalled") && firstFail is { } f0
+                    ? f0 : (what, arg, detail);
                 report(new JobEvent
                 {
                     Id = it.Id,
                     State = UpdState.Failed,
-                    What = outcome == Winget.Outcome.Busy ? "x_busy_fail" : what,
-                    Arg = arg,
+                    What = outcome == Winget.Outcome.Busy ? "x_busy_fail" : fWhat,
+                    Arg = fArg,
+                    Detail = fDetail,
                 });
                 break;
             }
@@ -130,7 +166,18 @@ public static class Updater
         return set;
     }
 
-    static string ScopeName(string scope) => Loc.T(scope == "user" ? "opt_scope_user" : "opt_scope_machine");
+    static string ScopeName(string scope) => Loc.T(scope switch
+    {
+        "user" => "opt_scope_user",
+        "machine" => "opt_scope_machine",
+        _ => "opt_scope_auto",
+    });
+
+    /// <summary>Install types to retry with. First "as winget decides" (if the user had chosen one by hand),
+    /// then where the registry says the program is; both types only when that is unknown.</summary>
+    static string[] ScopeOrder(string installed) => installed is "machine" or "user"
+        ? new[] { "", installed }
+        : new[] { "", "user", "machine" };
 
     /// <summary>Turns winget's redrawn progress bar into "download N%" / "install" events.</summary>
     sealed class ProgressTracker(string id, Action<JobEvent> report)
