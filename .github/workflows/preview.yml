@@ -34,7 +34,7 @@ jobs:
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "Screen: $($b.Width)x$($b.Height)"
           New-Item -ItemType Directory out/DSU-data, shots -Force | Out-Null
-          @{ WindowBounds = @(0, 0, $b.Width, $b.Height - 40); NavWidth = 190 } | ConvertTo-Json | Set-Content out/DSU-data/settings.json
+          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190 } | ConvertTo-Json | Set-Content out/DSU-data/settings.json
           function Shot($name) {
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             $g = [System.Drawing.Graphics]::FromImage($bmp)
