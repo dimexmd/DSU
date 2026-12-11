@@ -1297,7 +1297,8 @@ public sealed class MainForm : Form
             var apps = rowsSel.Where(r => r.Item == null && r.App != null).Select(r => r.App!).ToList();
             bool ignored = first.Status == RowStatus.Ignored;
             _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
-            if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store)
+            if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
+                first.SourceText != AppState.NvidiaSource)
             {
                 _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
                 bool has = _state.Settings.CustomSources.TryGetValue(app.Name, out var curSrc);
@@ -1312,8 +1313,10 @@ public sealed class MainForm : Form
             }
         }
 
+        if (first.DownloadUrl is { } dlUrl)
+            _menu.Items.Add(Loc.T("menu_nv_download"), null, (_, _) => SelfUpdate.OpenUrl(dlUrl));
         if (first.WebUrl is { } siteUrl)
-            _menu.Items.Add(Loc.T("menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
+            _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         if (rowsSel.Count == 1)
             _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(first)).Enabled = !busy;
         var a0 = first.App;
@@ -1520,6 +1523,11 @@ public sealed class MainForm : Form
         p.Controls.Add(Check("src_winget", s.SourceWinget, v => { s.SourceWinget = v; srcNote!.Visible = true; }));
         p.Controls.Add(Check("src_msstore", s.SourceMsStore, v => { s.SourceMsStore = v; srcNote!.Visible = true; }));
         p.Controls.Add(Check("src_web", s.SourceWeb, v => { s.SourceWeb = v; srcNote!.Visible = true; }));
+        var nvStudio = Check("src_nvidia_studio", s.NvidiaStudio, v => { s.NvidiaStudio = v; srcNote!.Visible = true; });
+        nvStudio.Margin = new Padding(24, 6, 0, 0);
+        nvStudio.Enabled = s.SourceNvidia;
+        p.Controls.Add(Check("src_nvidia", s.SourceNvidia, v => { s.SourceNvidia = v; nvStudio.Enabled = v; srcNote!.Visible = true; }));
+        p.Controls.Add(nvStudio);
         foreach (var key in new[] { "src_github", "src_scoop" })
             p.Controls.Add(new CheckBox { Text = Loc.T(key), Enabled = false, AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
         _wgLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 10, 0, 0), Text = _wingetStatus ?? "winget…" };

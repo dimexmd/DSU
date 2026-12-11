@@ -42,6 +42,7 @@ public sealed class ProgramCard : Form
         Row("col_available", r.Available);
         Row("col_source", r.SourceText ?? r.Item?.Source ?? (r.Status == RowStatus.Latest ? "winget" : null));
         Row("card_id", r.Item?.Id);
+        Row("card_note", r.Note);
         Row("col_publisher", r.App?.Publisher);
         Row("col_scope", r.App != null ? Loc.T("scope_" + r.App.Scope) : null);
         Row("card_folder", r.App?.InstallLocation);
