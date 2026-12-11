@@ -722,6 +722,12 @@ public sealed class AppState
         {
             Id = i.Id, Name = i.Name, Source = i.Source, Install = i.Mapped,
             Options = Settings.PackageOptions.TryGetValue(i.Id, out var o) ? o : new PackageOptions(),
+            InstalledScope = Apps.FirstOrDefault(a => a.Key == i.IconKey)?.Scope switch
+            {
+                InstallScope.Machine => "machine",
+                InstallScope.User => "user",
+                _ => "",
+            },
         }).ToList() };
 
         if (Updater.IsAdmin())
@@ -822,7 +828,7 @@ public sealed class AppState
         CurrentPercent = -1;
         ProgressChanged?.Invoke();
         if (e.State is UpdState.Done or UpdState.Failed)
-            Finish(it, e.State, e.What, e.Arg);
+            Finish(it, e.State, e.What, e.Arg, e.Detail);
         else
         {
             it.State = e.State;
@@ -831,7 +837,7 @@ public sealed class AppState
         }
     }
 
-    void Finish(UpdateItem it, UpdState state, string what, string arg)
+    void Finish(UpdateItem it, UpdState state, string what, string arg, string detail = "")
     {
         it.State = state;
         it.Note = what.Length > 0 ? Loc.F(what, arg) : "";
@@ -844,6 +850,7 @@ public sealed class AppState
             What = what,
             Arg = arg,
             Ok = state == UpdState.Done,
+            Detail = detail,
         });
         Raise();
     }

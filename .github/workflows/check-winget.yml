@@ -1,0 +1,56 @@
+name: Check winget not-found fix (temporary)
+
+# Temporary, only on branch winget-not-found: removed before merging into main.
+on:
+  push:
+    branches: [winget-not-found]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DsuVariant=lite -p:DsuBuild=check -o out
+
+      - name: winget present
+        shell: pwsh
+        run: |
+          winget --version
+          winget source update --disable-interactivity | Out-Null
+
+      - name: Install old 7-Zip for all users
+        shell: pwsh
+        run: |
+          winget install --id 7zip.7zip --exact --version 26.04 --installer-type exe --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          winget list --id 7zip.7zip --exact --disable-interactivity
+
+      - name: Reproduce - winget upgrade with "only for me"
+        shell: pwsh
+        run: |
+          winget upgrade --id 7zip.7zip --exact --source winget --silent --scope user --include-unknown --accept-package-agreements --accept-source-agreements --disable-interactivity
+          $c = $LASTEXITCODE
+          "exit code: 0x{0:X8}" -f $c
+          if ($c -ne -1978335212) { Write-Warning "expected 0x8A150014" }
+
+      - name: Case 1 - DSU worker, "only for me" set on a program installed for all users
+        shell: pwsh
+        run: ./check/run-job.ps1 -Exe out/DSU.exe -Scope user -Expect "26.06"
+
+      - name: Case 2 - winget can't link the installed program at all
+        shell: pwsh
+        run: |
+          winget install --id 7zip.7zip --exact --version 26.04 --installer-type exe --scope machine --silent --force --accept-package-agreements --accept-source-agreements --disable-interactivity
+          # hide the link: rename the uninstall entry, the way odd installers register themselves
+          $u = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+          Copy-Item "$u\7-Zip" "$u\SevenZipTest" -Recurse
+          Remove-Item "$u\7-Zip" -Recurse
+          Set-ItemProperty "$u\SevenZipTest" DisplayName 'Seven Zip Test'
+          winget upgrade --id 7zip.7zip --exact --source winget --silent --include-unknown --accept-package-agreements --accept-source-agreements --disable-interactivity
+          "plain upgrade exit code: 0x{0:X8}" -f $LASTEXITCODE
+          ./check/run-job.ps1 -Exe out/DSU.exe -Scope "" -Expect "26.06"

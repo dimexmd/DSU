@@ -274,12 +274,26 @@ public static class Winget
 
     // ---- error explanation ---------------------------------------------------------------
 
+    /// <summary>For the journal: the command and the last meaningful lines winget printed.</summary>
+    public static string Detail(string args, string output)
+    {
+        var lines = output.Replace("\r\n", "\n").Split('\n')
+            .Select(l => { var i = l.LastIndexOf('\r'); return (i >= 0 ? l[(i + 1)..] : l).Trim(); })
+            .Where(l => l.Length > 1 && !l.Any(c => c is '█' or '▒') && !l.All(c => c is '-' or '\\' or '|' or '/' or ' '))
+            .TakeLast(8);
+        var text = "winget " + args.Replace(" " + Common, "") + "\r\n" + string.Join("\r\n", lines);
+        return text.Length > 900 ? text[..900] + "…" : text;
+    }
+
     public enum Outcome { Ok, Busy, Failed }
 
     const int E_INSTALL_FAILED = unchecked((int)0x8A150006);
     const int E_HASH = unchecked((int)0x8A150011);
     const int E_NO_APPLICABLE = unchecked((int)0x8A15002B);
     const int E_NO_INSTALLER = unchecked((int)0x8A150010);
+    /// <summary>APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND: for "upgrade" it means winget found no
+    /// installed package with this id (in the chosen install type, if one was given).</summary>
+    public const int E_NOT_INSTALLED = unchecked((int)0x8A150014);
     const int E_IN_USE = unchecked((int)0x8A150101);
     const int E_FILE_NOT_FOUND = unchecked((int)0x80070002);
     const int E_MSIX_IN_USE = unchecked((int)0x80073D02);
@@ -321,6 +335,7 @@ public static class Winget
             1638 => (Outcome.Failed, "x_other_ver", ""),
             E_HASH => (Outcome.Failed, "x_hash", ""),
             E_NO_APPLICABLE or E_NO_INSTALLER => (Outcome.Failed, "x_noapplicable", ""),
+            E_NOT_INSTALLED => (Outcome.Failed, "x_notinstalled", ""),
             E_IN_USE or E_MSIX_IN_USE => (Outcome.Failed, "x_inuse", ""),
             E_FILE_NOT_FOUND => (Outcome.Failed, "x_notfound", ""),
             _ => (Outcome.Failed, "x_unknown", $"0x{effective:X8}"),

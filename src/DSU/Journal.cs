@@ -11,6 +11,8 @@ public sealed class JournalEntry
     public string What { get; set; } = "";   // Loc key
     public string Arg { get; set; } = "";
     public bool Ok { get; set; }
+    /// <summary>Failed updates: winget command and its last output lines.</summary>
+    public string Detail { get; set; } = "";
 }
 
 /// <summary>Update log: one JSON line per finished update, newest shown first.</summary>
