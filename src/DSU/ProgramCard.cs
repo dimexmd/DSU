@@ -59,6 +59,7 @@ public sealed class ProgramCard : Form
         if (r.App?.InstallLocation is { Length: > 0 } dir && Directory.Exists(dir))
             B(Loc.T("menu_open_folder"), () => { try { System.Diagnostics.Process.Start("explorer.exe", $"\"{dir}\""); } catch { } });
         if (r.WebUrl is { } site) B(Loc.T("btn_site"), () => SelfUpdate.OpenUrl(site));
+        if (r.DownloadUrl is { } dl) B(Loc.T("btn_nv_download"), () => SelfUpdate.OpenUrl(dl));
         if (canUpdate) B(Loc.T("menu_update"), () => { UpdateRequested = true; Close(); });
 
         _details.Text = Loc.T("card_loading");
@@ -74,6 +75,11 @@ public sealed class ProgramCard : Form
     async Task LoadDetails(ProgramRow r)
     {
         string? id = r.Item?.Id;
+        if (r.SourceText == AppState.NvidiaSource)
+        {
+            _details.Text = Loc.T("nv_details");
+            return;
+        }
         try
         {
             if (id == null && r.Status == RowStatus.Latest && r.SourceText == null && r.App != null)
