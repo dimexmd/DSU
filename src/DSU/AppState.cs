@@ -27,6 +27,11 @@ public sealed class AppState
     public string SelfStatus { get; private set; } = "";
     public DateTime? NextCheck { get; set; }
 
+    /// <summary>NVIDIA card on this PC (read from the registry; null = none).</summary>
+    public NvGpu? Gpu { get; private set; }
+    /// <summary>Newest NVIDIA driver for that card, from NVIDIA's site (kept in the cache).</summary>
+    public NvidiaInfo? NvidiaLatest { get; private set; }
+
     /// <summary>Program icons by InstalledApp.Key; loaded once and reused between checks.</summary>
     public Dictionary<string, Bitmap> IconsByKey { get; private set; } = new();
     public int IconsVersion { get; private set; }
@@ -156,7 +161,11 @@ public sealed class AppState
         if (Checking || JobRunning) return ("", false);
         try
         {
-            if (r.App != null && Settings.CustomSources.ContainsKey(r.App.Name))
+            if (r.SourceText == NvidiaSource)
+            {
+                await RefreshNvidiaAsync(force: true);
+            }
+            else if (r.App != null && Settings.CustomSources.ContainsKey(r.App.Name))
             {
                 await RefreshCustom(r.App);
             }
@@ -224,6 +233,7 @@ public sealed class AppState
         var rows = new List<ProgramRow>();
         var used = new HashSet<string>();
         var byKey = Apps.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
+        bool nvShown = false;
         foreach (var it in Items)
         {
             InstalledApp? app = it.IconKey != null && byKey.TryGetValue(it.IconKey, out var a0) ? a0 : null;
@@ -236,6 +246,12 @@ public sealed class AppState
         foreach (var a in Apps)
         {
             if (!used.Add(a.Key)) continue;
+            if (!nvShown && Nvidia.IsDriverApp(a) && NvidiaRow(a) is { } nr)
+            {
+                rows.Add(nr);
+                nvShown = true;
+                continue;
+            }
             if (!IsAppIgnored(a) && !a.Recognized && Settings.CustomSources.TryGetValue(a.Name, out var cs))
             {
                 var csName = cs.Kind == "github" ? "GitHub" : Loc.T("src_site");
@@ -282,7 +298,69 @@ public sealed class AppState
                 : RowStatus.Unknown;
             rows.Add(new ProgramRow { Name = a.Name, App = a, Status = st });
         }
+        // Driver installed through Windows Update or by the PC maker has no "NVIDIA Graphics Driver" entry.
+        if (!nvShown && Gpu != null && Settings.SourceNvidia && NvidiaRow(new InstalledApp
+            {
+                Name = "NVIDIA Graphics Driver (" + Gpu.Name.Replace("NVIDIA ", "", StringComparison.OrdinalIgnoreCase) + ")",
+                Version = Gpu.Driver, Publisher = "NVIDIA Corporation", Scope = InstallScope.Machine, Recognized = true,
+            }) is { } synthetic)
+            rows.Add(synthetic);
         return rows;
+    }
+
+    // ---- NVIDIA driver --------------------------------------------------------------------------
+
+    public const string NvidiaSource = "NVIDIA";
+
+    /// <summary>Row of the NVIDIA driver; null when there is no card or the check is off (shown as a component then).</summary>
+    ProgramRow? NvidiaRow(InstalledApp a)
+    {
+        if (Gpu == null || !Settings.SourceNvidia) return null;
+        if (IsAppIgnored(a)) return new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Ignored, SourceText = NvidiaSource };
+        var nv = NvidiaLatest;
+        if (nv == null || nv.Gpu != Gpu.Name || nv.Latest.Length == 0)
+            return new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Component, SourceText = NvidiaSource };
+        bool newer = Classifier.CompareVersions(nv.Latest, a.Version) > 0;
+        return new ProgramRow
+        {
+            Name = a.Name, App = a,
+            Status = newer ? RowStatus.WebUpdate : RowStatus.Latest,
+            WebVersion = newer ? nv.Latest : null,
+            WebUrl = nv.DetailsUrl.Length > 0 ? nv.DetailsUrl : null,
+            DownloadUrl = newer && nv.DownloadUrl.Length > 0 ? nv.DownloadUrl : null,
+            SourceText = NvidiaSource,
+            Note = Loc.F(nv.Studio ? "nv_note_studio" : "nv_note_gr", Gpu.Name, nv.Released),
+        };
+    }
+
+    /// <summary>Reads the card from the registry and, at most every 12 hours (or when forced), asks NVIDIA for the newest driver.</summary>
+    async Task RefreshNvidiaAsync(bool force, CancellationToken ct = default)
+    {
+        if (!Settings.SourceNvidia) { Gpu = null; return; }
+        Gpu = await Task.Run(() => Nvidia.Detect(), ct);
+        if (Gpu == null) return;
+        var prev = NvidiaLatest;
+        bool recent = prev != null && prev.Gpu == Gpu.Name && prev.Studio == Settings.NvidiaStudio &&
+                      DateTime.Now - prev.Checked < TimeSpan.FromHours(12);
+        if (recent && !force) return;
+        try
+        {
+            NvidiaLatest = await Nvidia.CheckAsync(Gpu, Settings.NvidiaStudio, prev, ct)
+                           ?? new NvidiaInfo { Gpu = Gpu.Name, Studio = Settings.NvidiaStudio, Checked = DateTime.Now }; // card not in NVIDIA's list
+        }
+        catch { } // offline: keep the last answer
+    }
+
+    /// <summary>A newer NVIDIA driver not announced yet, as a notification line.</summary>
+    UpdateItem? NewNvidiaDriver()
+    {
+        var nv = NvidiaLatest;
+        if (Gpu == null || nv == null || nv.Gpu != Gpu.Name || nv.Latest.Length == 0) return null;
+        if (Classifier.CompareVersions(nv.Latest, Gpu.Driver) <= 0) return null;
+        var row = BuildRows().FirstOrDefault(r => r.SourceText == NvidiaSource);
+        if (row == null || row.Status != RowStatus.WebUpdate) return null; // hidden by the user
+        if (!_notified.Add("nvidia|" + nv.Latest)) return null;
+        return new UpdateItem { Name = Loc.F("nv_notify", nv.Latest), Id = "nvidia", Available = nv.Latest, Source = NvidiaSource };
     }
 
     public void SetMapping(InstalledApp a, string? id)
@@ -300,6 +378,7 @@ public sealed class AppState
         public List<InstalledApp> Apps { get; set; } = new();
         public List<UpdateItem> Items { get; set; } = new();
         public Dictionary<string, WebInfo> Web { get; set; } = new();
+        public NvidiaInfo? Nvidia { get; set; }
     }
 
     /// <summary>Chocolatey answers by program name (kept for a day between checks).</summary>
@@ -310,7 +389,7 @@ public sealed class AppState
         !a.Recognized && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
-        !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a);
+        !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
 
     static string CachePath => Path.Combine(Settings.DataDir, "cache.json");
 
@@ -333,6 +412,9 @@ public sealed class AppState
             }
             Items = c.Items;
             Web = new Dictionary<string, WebInfo>(c.Web ?? new(), StringComparer.OrdinalIgnoreCase);
+            NvidiaLatest = c.Nvidia;
+            if (Settings.SourceNvidia) Gpu = Nvidia.Detect(); // a few registry reads
+            if (NvidiaLatest is { Latest.Length: > 0 } nv) _notified.Add("nvidia|" + nv.Latest);
             foreach (var i in Items.Where(i => i.State == UpdState.Available && !i.Ignored))
                 _notified.Add(i.Id + "|" + i.Available); // already announced before
             Raise();
@@ -354,7 +436,7 @@ public sealed class AppState
 
     void SaveCache()
     {
-        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items, Web = Web })); }
+        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items, Web = Web, Nvidia = NvidiaLatest })); }
         catch { }
     }
 
@@ -373,6 +455,7 @@ public sealed class AppState
         var folders = Settings.PortableFolders.ToList();
         var fresh = await Task.Run(() => Scanner.Scan(folders));
         if (Checking || JobRunning) return false;
+        if (Settings.SourceNvidia) Gpu = Nvidia.Detect();
 
         var oldByKey = Apps.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
         var added = fresh.Where(a => !oldByKey.ContainsKey(a.Key)).ToList();
@@ -410,9 +493,19 @@ public sealed class AppState
             var folders = Settings.PortableFolders.ToList();
             var apps = await Task.Run(() => Scanner.Scan(folders));
 
+            // NVIDIA driver: its own source, works even without winget.
+            if (Settings.SourceNvidia)
+            {
+                Stage("chk_nvidia");
+                await RefreshNvidiaAsync(force: false);
+            }
+            else Gpu = null;
+
             if (Winget.FindExe() == null)
             {
                 Apps = apps;
+                SaveCache();
+                if (notify && NewNvidiaDriver() is { } nvOnly) NewUpdatesFound?.Invoke(new List<UpdateItem> { nvOnly });
                 IconsByKey = await Task.Run(() => apps.Select(a => (a.Key, bmp: Icons.Load(a))).Where(x => x.bmp != null)
                     .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().bmp!));
                 IconsVersion++;
@@ -547,6 +640,7 @@ public sealed class AppState
             Settings.LastCheck = DateTime.Now;
 
             var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
+            if (NewNvidiaDriver() is { } nvNew) fresh.Add(nvNew);
             if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
 
             if (Settings.CheckSelfUpdate && (Settings.LastSelfCheck == null || DateTime.Now - Settings.LastSelfCheck > TimeSpan.FromHours(20)))

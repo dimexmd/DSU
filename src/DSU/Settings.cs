@@ -29,6 +29,10 @@ public sealed class Settings
     public bool SourceMsStore { get; set; } = true;
     /// <summary>Ask the Chocolatey catalog about programs winget doesn't know (version only).</summary>
     public bool SourceWeb { get; set; } = true;
+    /// <summary>Check the NVIDIA video driver on NVIDIA's site (only when an NVIDIA card is present).</summary>
+    public bool SourceNvidia { get; set; } = true;
+    /// <summary>Studio driver instead of Game Ready.</summary>
+    public bool NvidiaStudio { get; set; }
     public List<string> PortableFolders { get; set; } = new();
     /// <summary>winget ids (or names for apps without id) the user chose to ignore.</summary>
     public List<string> Ignored { get; set; } = new();

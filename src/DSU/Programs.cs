@@ -28,7 +28,11 @@ public sealed class ProgramRow
     /// <summary>From the Chocolatey catalog, for programs winget doesn't know.</summary>
     public string? WebVersion { get; init; }
     public string? WebUrl { get; init; }
+    /// <summary>Direct link to the official installer (NVIDIA driver).</summary>
+    public string? DownloadUrl { get; init; }
     public string? SourceText { get; init; }
+    /// <summary>Extra line for the program card (e.g. which NVIDIA card and driver type).</summary>
+    public string? Note { get; init; }
     /// <summary>The first number of the version changes (or the second one for 0.x): 30 → 31.</summary>
     public bool Major => Available.Length > 0 && Classifier.IsMajor(Installed, Available);
     public string? IconKey => Item?.IconKey ?? App?.Key;

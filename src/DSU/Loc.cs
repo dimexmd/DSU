@@ -61,6 +61,22 @@ public static class Loc
         ["src_err"] = ("Не удалось открыть: {0}", "Nu s-a putut deschide: {0}"),
         ["src_remove"] = ("Убрать источник", "Elimină sursa"),
         ["src_site"] = ("Сайт", "Site"),
+        ["chk_nvidia"] = ("Проверяю драйвер видеокарты NVIDIA", "Verific driverul plăcii video NVIDIA"),
+        ["src_nvidia"] = ("Драйвер видеокарты NVIDIA — узнавать о новых версиях на сайте NVIDIA", "Driverul plăcii video NVIDIA — află versiunile noi de pe site-ul NVIDIA"),
+        ["src_nvidia_studio"] = ("Studio вместо Game Ready (для работы с графикой и видео)", "Studio în loc de Game Ready (pentru grafică și video)"),
+        ["nv_note_gr"] = ("{0}, драйвер Game Ready от {1}", "{0}, driver Game Ready din {1}"),
+        ["nv_note_studio"] = ("{0}, драйвер Studio от {1}", "{0}, driver Studio din {1}"),
+        ["nv_notify"] = ("Драйвер NVIDIA {0}", "Driver NVIDIA {0}"),
+        ["menu_nv_download"] = ("Скачать установщик драйвера с сайта NVIDIA", "Descarcă instalatorul driverului de pe site-ul NVIDIA"),
+        ["menu_nv_page"] = ("Открыть страницу драйвера на сайте NVIDIA", "Deschide pagina driverului pe site-ul NVIDIA"),
+        ["btn_nv_download"] = ("Скачать драйвер ↗", "Descarcă driverul ↗"),
+        ["nv_details"] = ("Драйвер видеокарты DSU проверяет на сайте NVIDIA: при обычной проверке не чаще раза в 12 часов, через «Проверить обновление» в меню строки — сразу.\r\n\r\n" +
+                          "Сам драйвер DSU не ставит. «Сайт» открывает официальную страницу драйвера с описанием изменений, «Скачать драйвер» — официальный установщик NVIDIA. " +
+                          "Запустите его сами: в установщике можно выбрать выборочную или чистую установку.",
+                          "DSU verifică driverul plăcii video pe site-ul NVIDIA: la verificarea obișnuită cel mult o dată la 12 ore, prin „Verifică actualizarea” din meniul rândului — imediat.\r\n\r\n" +
+                          "DSU nu instalează driverul. „Site” deschide pagina oficială a driverului cu lista modificărilor, „Descarcă driverul” — instalatorul oficial NVIDIA. " +
+                          "Porniți-l singur: în instalator puteți alege instalarea personalizată sau curată."),
+        ["card_note"] = ("Примечание", "Notă"),
         ["chk_custom"] = ("Проверяю ваши источники (GitHub, сайты)", "Verific sursele dvs. (GitHub, site-uri)"),
         ["set_bundles"] = ("Наборы программ", "Seturi de programe"),
         ["set_bundles_hint"] = ("Сохраните список программ в файл и установите их на другом компьютере или после переустановки Windows.",
