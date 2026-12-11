@@ -116,9 +116,11 @@ jobs:
           function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep 2 }
           $p = Start-Process out/DSU.exe -PassThru
           Start-Sleep 90
+          [W]::Click(420, 199, $true); Start-Sleep 3; Shot "0-programs-menu"; Keys "{ESC}"; Start-Sleep 1
           [W]::Click(102, 229, $false); Start-Sleep 3; Shot "1-zhurnal"
           # newest line (the failed one) is the first row
-          [W]::Click(420, 157, $false); Start-Sleep 1; [W]::AppsKey(); Start-Sleep 3; Shot "2-menyu"
+          [W]::Click(420, 157, $true); Start-Sleep 1; Shot "2-menyu"; Keys "{ESC}"; Start-Sleep 1
+          [W]::Click(420, 157, $false); Start-Sleep 1; [W]::AppsKey(); Start-Sleep 1; Shot "2-menyu-b"
           Keys "{ESC}"; Start-Sleep 1
           [W]::Click(420, 157, $false); [W]::Click(420, 157, $false); Start-Sleep 3; Shot "3-podrobnosti"
 
@@ -130,5 +132,6 @@ jobs:
           git checkout --orphan preview-shots-winget
           git rm -rfq --cached .
           git add -f shots/*.png
+          Get-ChildItem shots
           git commit -qm "winget fix screenshots ${{ github.run_number }}"
           git push -f origin preview-shots-winget
