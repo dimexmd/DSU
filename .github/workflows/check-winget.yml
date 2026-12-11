@@ -81,6 +81,8 @@ jobs:
           public static class W {
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);
+            public static void AppsKey() { keybd_event(0x5D, 0, 0, 0); System.Threading.Thread.Sleep(50); keybd_event(0x5D, 0, 2, 0); }
             [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
             [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
             [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
@@ -116,7 +118,7 @@ jobs:
           Start-Sleep 90
           [W]::Click(102, 229, $false); Start-Sleep 3; Shot "1-zhurnal"
           # newest line (the failed one) is the first row
-          [W]::Click(420, 157, $true); Start-Sleep 3; Shot "2-menyu"
+          [W]::Click(420, 157, $false); Start-Sleep 1; [W]::AppsKey(); Start-Sleep 3; Shot "2-menyu"
           Keys "{ESC}"; Start-Sleep 1
           [W]::Click(420, 157, $false); [W]::Click(420, 157, $false); Start-Sleep 3; Shot "3-podrobnosti"
 
