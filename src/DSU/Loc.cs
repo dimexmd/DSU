@@ -70,10 +70,10 @@ public static class Loc
         ["menu_nv_download"] = ("Скачать установщик драйвера с сайта NVIDIA", "Descarcă instalatorul driverului de pe site-ul NVIDIA"),
         ["menu_nv_page"] = ("Открыть страницу драйвера на сайте NVIDIA", "Deschide pagina driverului pe site-ul NVIDIA"),
         ["btn_nv_download"] = ("Скачать драйвер ↗", "Descarcă driverul ↗"),
-        ["nv_details"] = ("Драйвер видеокарты DSU проверяет на сайте NVIDIA: при обычной проверке не чаще раза в 12 часов, через «Проверить эту программу» — сразу.\r\n\r\n" +
+        ["nv_details"] = ("Драйвер видеокарты DSU проверяет на сайте NVIDIA: при обычной проверке не чаще раза в 12 часов, через «Проверить обновление» в меню строки — сразу.\r\n\r\n" +
                           "Сам драйвер DSU не ставит. «Сайт» открывает официальную страницу драйвера с описанием изменений, «Скачать драйвер» — официальный установщик NVIDIA. " +
                           "Запустите его сами: в установщике можно выбрать выборочную или чистую установку.",
-                          "DSU verifică driverul plăcii video pe site-ul NVIDIA: la verificarea obișnuită cel mult o dată la 12 ore, prin „Verifică acest program” — imediat.\r\n\r\n" +
+                          "DSU verifică driverul plăcii video pe site-ul NVIDIA: la verificarea obișnuită cel mult o dată la 12 ore, prin „Verifică actualizarea” din meniul rândului — imediat.\r\n\r\n" +
                           "DSU nu instalează driverul. „Site” deschide pagina oficială a driverului cu lista modificărilor, „Descarcă driverul” — instalatorul oficial NVIDIA. " +
                           "Porniți-l singur: în instalator puteți alege instalarea personalizată sau curată."),
         ["card_note"] = ("Примечание", "Notă"),
