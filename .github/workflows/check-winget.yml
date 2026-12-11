@@ -6,6 +6,9 @@ on:
     branches: [winget-not-found]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   check:
     runs-on: windows-latest
@@ -59,3 +62,71 @@ jobs:
           "plain upgrade exit code: 0x{0:X8}" -f $LASTEXITCODE
           $global:LASTEXITCODE = 0
           ./check/run-job.ps1 -Exe out/DSU.exe -Scope "" -Expect "26.06"
+
+      - name: Case 3 - per-user program winget can't see (must fail with a clear message)
+        shell: pwsh
+        run: |
+          $u = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+          Copy-Item "$u\7-Zip" "$u\SevenZipTest2" -Recurse
+          Remove-Item "$u\7-Zip" -Recurse
+          Set-ItemProperty "$u\SevenZipTest2" DisplayName 'Seven Zip Test 2'
+          ./check/run-job.ps1 -Exe out/DSU.exe -Scope "" -Installed user -ExpectFail
+
+      - name: Screenshots of the journal
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);
+            [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+            [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+            [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+            [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+            [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int op);
+            public static IntPtr Grab(int w, int h) { IntPtr src = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(src), bmp = CreateCompatibleBitmap(src, w, h);
+              IntPtr old = SelectObject(mem, bmp); BitBlt(mem, 0, 0, w, h, src, 0, 0, 0x00CC0020 | 0x40000000); SelectObject(mem, old); DeleteDC(mem); ReleaseDC(IntPtr.Zero, src); return bmp; }
+            public static void Click(int x, int y, bool right) { SetCursorPos(x, y); System.Threading.Thread.Sleep(200);
+              if (right) { mouse_event(8,0,0,0,0); mouse_event(16,0,0,0,0); } else { mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); } }
+          }
+          "@
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "Screen: $($b.Width)x$($b.Height)"
+          New-Item -ItemType Directory out/DSU-data, shots -Force | Out-Null
+          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190 } | ConvertTo-Json | Set-Content out/DSU-data/settings.json
+          # journal lines from the real results of cases 1-3 above (oldest first, a minute apart)
+          $t = (Get-Date).AddMinutes(-10)
+          $lines = Get-Content (Join-Path $env:RUNNER_TEMP 'final-events.jsonl') | ForEach-Object {
+            $e = $_ | ConvertFrom-Json
+            $t = $t.AddMinutes(1)
+            @{ Time = $t.ToString('o'); Name = '7-Zip'; Method = 'winget'; What = $e.What; Arg = $e.Arg; Ok = ($e.State -eq 4); Detail = $e.Detail } | ConvertTo-Json -Compress
+          }
+          $lines | Set-Content out/DSU-data/journal.jsonl -Encoding utf8
+          Get-Content out/DSU-data/journal.jsonl
+          function Shot($name) {
+            $img = [System.Drawing.Image]::FromHbitmap([W]::Grab($b.Width, $b.Height))
+            $img.Save("$PWD/shots/$name.png"); $img.Dispose()
+          }
+          function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep 2 }
+          $p = Start-Process out/DSU.exe -PassThru
+          Start-Sleep 90
+          [W]::Click(102, 229, $false); Start-Sleep 3; Shot "1-zhurnal"
+          [W]::Click(600, 500, $false); Keys "{HOME}"; Keys "+{F10}"; Start-Sleep 1; Shot "2-menyu"
+          Keys "{ENTER}"; Start-Sleep 2; Shot "3-podrobnosti"
+          Keys "{ENTER}"; Start-Sleep 1
+          [W]::Click(420, 199, $false); [W]::Click(420, 199, $false); Start-Sleep 2; Shot "4-dvoynoy-schelchok"
+
+      - name: Save screenshots to branch preview-shots-winget
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan preview-shots-winget
+          git rm -rfq --cached .
+          git add -f shots/*.png
+          git commit -qm "winget fix screenshots ${{ github.run_number }}"
+          git push -f origin preview-shots-winget
