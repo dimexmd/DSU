@@ -59,6 +59,8 @@ public sealed class MainForm : Form
     readonly Dictionary<string, Bitmap> _tiles = new();
     static string? _wingetStatus;
     Label? _wgLabel;
+    static string? _chocoStatus;
+    Label? _chocoLabel;
     ImageList? _images;
     int _imagesVersion = -1;
     Panel _settings = new();
@@ -996,7 +998,8 @@ public sealed class MainForm : Form
                              .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var (status, color, dim) = StatusOf(pr);
-                    var source = pr.SourceText ?? pr.Item?.Source ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    var source = pr.SourceText ?? Choco.SourceName(pr.Item?.Source) ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    if (pr.Item?.AltSource is { } alt) source += " +" + Choco.SourceName(alt);
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "", "" })
                     {
@@ -1293,16 +1296,20 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.F(fi.Skipped ? "menu_unskip" : "menu_skip", fi.Available), null,
                     (_, _) => { foreach (var i in items) _state.SetSkipped(i, !fi.Skipped); });
             _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
-            _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
-            {
-                var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();
-                using var dlg = new OptionsDialog(fi.Name, cur);
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                if (dlg.Result.IsDefault) _state.Settings.PackageOptions.Remove(fi.Id);
-                else _state.Settings.PackageOptions[fi.Id] = dlg.Result;
-                _state.Settings.Save();
-                RefreshList();
-            });
+            if (rowsSel.Count == 1 && fi.AltSource != null)
+                _menu.Items.Add(Loc.F("menu_switch_src", Choco.SourceName(fi.AltSource)!, fi.AltAvailable ?? ""), null,
+                    (_, _) => _state.SwitchSource(fi)).Enabled = !busy;
+            if (fi.Source != Choco.Src) // install type / silent / hash are winget's options
+                _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
+                {
+                    var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();
+                    using var dlg = new OptionsDialog(fi.Name, cur);
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    if (dlg.Result.IsDefault) _state.Settings.PackageOptions.Remove(fi.Id);
+                    else _state.Settings.PackageOptions[fi.Id] = dlg.Result;
+                    _state.Settings.Save();
+                    RefreshList();
+                });
             bool self = fi.State == UpdState.SelfUpdating;
             _menu.Items.Add(Loc.T(self ? "menu_self_off" : "menu_self_on"), null,
                 (_, _) => { foreach (var i in items) _state.SetSelfUpdating(i, !self); });
@@ -1329,6 +1336,13 @@ public sealed class MainForm : Form
             }
         }
 
+        if (rowsSel.Count == 1 && _state.ChocoInstallId(first) is { } chocoId)
+            _menu.Items.Add(Loc.F("menu_choco_install", first.Available), null, async (_, _) =>
+            {
+                var ask = MessageBox.Show(this, Loc.F("choco_install_ask", first.Name, chocoId, first.Available), Loc.T("app_title"),
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (ask == DialogResult.Yes) await _state.InstallViaChocoAsync(first, chocoId, AskClose);
+            }).Enabled = !busy;
         if (first.DownloadUrl is { } dlUrl)
             _menu.Items.Add(Loc.T("menu_nv_download"), null, (_, _) => SelfUpdate.OpenUrl(dlUrl));
         if (first.WebUrl is { } siteUrl)
@@ -1359,7 +1373,8 @@ public sealed class MainForm : Form
     {
         UseWaitCursor = true;
         string? url = null;
-        try { url = await Winget.ReleaseNotesUrlAsync(it.Id); } catch { }
+        if (it.Source == Choco.Src) url = Choco.PackageUrl(it.Id); // the package page lists what changed
+        else try { url = await Winget.ReleaseNotesUrlAsync(it.Id); } catch { }
         finally { UseWaitCursor = false; }
         if (url != null) SelfUpdate.OpenUrl(url);
         else MessageBox.Show(this, Loc.F("notes_none", it.Name), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1538,6 +1553,35 @@ public sealed class MainForm : Form
         p.Controls.Add(Caption("set_sources"));
         p.Controls.Add(Check("src_winget", s.SourceWinget, v => { s.SourceWinget = v; srcNote!.Visible = true; }));
         p.Controls.Add(Check("src_msstore", s.SourceMsStore, v => { s.SourceMsStore = v; srcNote!.Visible = true; }));
+        var chocoExe = Choco.FindExe();
+        var chocoBox = Check("src_choco", s.SourceChoco && chocoExe != null, v => { s.SourceChoco = v; srcNote!.Visible = true; });
+        chocoBox.Enabled = chocoExe != null;
+        p.Controls.Add(chocoBox);
+        if (chocoExe == null)
+        {
+            var how = new LinkLabel { AutoSize = true, Margin = new Padding(24, 2, 0, 0), Text = Loc.T("src_choco_none") };
+            how.LinkArea = new LinkArea(how.Text.IndexOf("chocolatey.org", StringComparison.Ordinal), "chocolatey.org/install".Length);
+            how.LinkClicked += (_, _) => SelfUpdate.OpenUrl("https://chocolatey.org/install");
+            p.Controls.Add(how);
+        }
+        else
+        {
+            _chocoLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(24, 2, 0, 0), Text = _chocoStatus ?? "Chocolatey…" };
+            p.Controls.Add(_chocoLabel);
+            if (_chocoStatus == null)
+                _ = Task.Run(async () =>
+                {
+                    // once per session: a single "choco --version"
+                    var ver = await Choco.GetVersionAsync();
+                    _chocoStatus = Loc.F("src_choco_ver", ver ?? "?", chocoExe);
+                    try
+                    {
+                        if (!IsDisposed && IsHandleCreated)
+                            BeginInvoke(new Action(() => { if (_chocoLabel != null) _chocoLabel.Text = _chocoStatus; }));
+                    }
+                    catch { }
+                });
+        }
         p.Controls.Add(Check("src_web", s.SourceWeb, v => { s.SourceWeb = v; srcNote!.Visible = true; }));
         var nvStudio = Check("src_nvidia_studio", s.NvidiaStudio, v => { s.NvidiaStudio = v; srcNote!.Visible = true; });
         nvStudio.Margin = new Padding(24, 6, 0, 0);

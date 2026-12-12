@@ -40,7 +40,11 @@ public sealed class ProgramCard : Form
         }
         Row("col_installed", r.Installed);
         Row("col_available", r.Available);
-        Row("col_source", r.SourceText ?? r.Item?.Source ?? (r.Status == RowStatus.Latest ? "winget" : null));
+        Row("col_source", r.SourceText ?? Choco.SourceName(r.Item?.Source) ?? (r.Status == RowStatus.Latest ? "winget" : null));
+        if (r.Item?.AltSource is { } alt)
+            Row("card_alt", Loc.F("card_alt_text", Choco.SourceName(alt)!, r.Item.AltAvailable ?? ""));
+        else if (r.Item == null && r.App?.ChocoId is { } cid)
+            Row("card_choco", cid);
         Row("card_id", r.Item?.Id);
         Row("card_note", r.Note);
         Row("col_publisher", r.App?.Publisher);
@@ -82,6 +86,14 @@ public sealed class ProgramCard : Form
         }
         try
         {
+            // Chocolatey packages: "choco info"
+            var chocoId = r.Item?.Source == Choco.Src ? r.Item.Id : r.Item == null ? r.App?.ChocoId : null;
+            if (chocoId != null && Choco.FindExe() != null)
+            {
+                var info = await Choco.InfoAsync(chocoId);
+                if (!IsDisposed) _details.Text = info.Length > 0 ? info : Loc.T("card_no_details");
+                return;
+            }
             if (id == null && r.Status == RowStatus.Latest && r.SourceText == null && r.App != null)
                 id = (await Winget.ListOneAsync(null, Classifier.SearchName(r.Name)))
                     .FirstOrDefault(x => Scanner.SameApp(x.Name, r.Name) && x.Source.Length > 0)?.Id;

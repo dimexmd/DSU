@@ -9,6 +9,8 @@ public sealed class WebInfo
     /// <summary>Newest version, or "" when the catalog has no such program.</summary>
     public string Version { get; set; } = "";
     public string Url { get; set; } = "";
+    /// <summary>Package id in the catalog ("" for answers from the user's own sources).</summary>
+    public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public DateTime Checked { get; set; }
 }
@@ -19,6 +21,9 @@ public sealed class WebInfo
 /// </summary>
 public static class Chocolatey
 {
+    /// <summary>Shown in the "Источник" column for answers from the web catalog (not the choco program).</summary>
+    public const string WebSource = "Chocolatey.org";
+
     static readonly HttpClient Http = MakeClient();
 
     static HttpClient MakeClient()
@@ -51,6 +56,7 @@ public static class Chocolatey
             {
                 Version = p.Element(D + "Version")?.Value ?? "",
                 Title = title,
+                Id = id,
                 Url = string.IsNullOrWhiteSpace(proj) ? $"https://community.chocolatey.org/packages/{id}" : proj!,
                 Checked = DateTime.Now,
             };

@@ -30,10 +30,14 @@ public static class Winget
 
     /// <param name="onSegment">Called for every piece of output between \r / \n — winget redraws its
     /// progress bar with \r, so this is how download progress is seen.</param>
-    public static async Task<(int code, string output)> RunAsync(string args, TimeSpan timeout,
+    public static Task<(int code, string output)> RunAsync(string args, TimeSpan timeout,
+        CancellationToken ct = default, Action<string>? onSegment = null) =>
+        RunExeAsync(FindExe() ?? throw new FileNotFoundException("winget"), args, timeout, ct, onSegment);
+
+    /// <summary>Runs a console tool hidden (winget, choco) and returns its exit code and output.</summary>
+    public static async Task<(int code, string output)> RunExeAsync(string exe, string args, TimeSpan timeout,
         CancellationToken ct = default, Action<string>? onSegment = null)
     {
-        var exe = FindExe() ?? throw new FileNotFoundException("winget");
         var psi = new ProcessStartInfo(exe, args)
         {
             UseShellExecute = false,

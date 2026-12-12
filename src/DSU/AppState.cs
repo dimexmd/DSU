@@ -165,6 +165,22 @@ public sealed class AppState
             {
                 await RefreshNvidiaAsync(force: true);
             }
+            else if (r.Item?.Source == Choco.Src ||
+                     (r.Item == null && r.App?.ChocoId != null && Settings.SourceChoco && Choco.FindExe() != null))
+            {
+                var cid = r.Item?.Id ?? r.App!.ChocoId!;
+                var o = await Choco.CheckOneAsync(cid);
+                Items.RemoveAll(i => i.Source == Choco.Src && Cmp.Equals(i.Id, cid));
+                if (o != null && !(r.App != null && Classifier.CompareVersions(r.App.Version, o.Available) >= 0))
+                    Items.Add(new UpdateItem
+                    {
+                        Name = r.App?.Name ?? r.Name, Id = cid, Current = o.Current, Available = o.Available, Source = Choco.Src,
+                        IconKey = r.App?.Key ?? r.Item?.IconKey,
+                        State = IsSelfUpdating(cid, r.Name) ? UpdState.SelfUpdating : UpdState.Available,
+                        Ignored = Settings.Ignored.Contains(cid, Cmp),
+                        Skipped = Settings.SkippedVersions.TryGetValue(cid, out var csv) && csv == o.Available,
+                    });
+            }
             else if (r.App != null && Settings.CustomSources.ContainsKey(r.App.Name))
             {
                 await RefreshCustom(r.App);
@@ -182,7 +198,7 @@ public sealed class AppState
                         Ignored = Settings.Ignored.Contains(mid, Cmp),
                     });
             }
-            else if (r.SourceText == "Chocolatey" || (r.App != null && IsPlainUnknown(r.App)))
+            else if (r.SourceText == Chocolatey.WebSource || (r.App != null && IsPlainUnknown(r.App)))
             {
                 Web[name] = await Chocolatey.LookupAsync(name);
             }
@@ -279,7 +295,7 @@ public sealed class AppState
                     Status = newer ? RowStatus.WebUpdate : RowStatus.Latest,
                     WebVersion = newer ? w.Version : null,
                     WebUrl = w.Url,
-                    SourceText = "Chocolatey",
+                    SourceText = Chocolatey.WebSource,
                 });
                 continue;
             }
@@ -296,7 +312,11 @@ public sealed class AppState
                 : Classifier.IsGame(a) ? RowStatus.Game
                 : Classifier.IsSelfUpdatingName(a.Name) || Classifier.IsWebApp(a) ? RowStatus.SelfUpdating
                 : RowStatus.Unknown;
-            rows.Add(new ProgramRow { Name = a.Name, App = a, Status = st });
+            rows.Add(new ProgramRow
+            {
+                Name = a.Name, App = a, Status = st,
+                SourceText = st == RowStatus.Latest && a.ChocoId != null ? Choco.Display : null,
+            });
         }
         // Driver installed through Windows Update or by the PC maker has no "NVIDIA Graphics Driver" entry.
         if (!nvShown && Gpu != null && Settings.SourceNvidia && NvidiaRow(new InstalledApp
@@ -307,6 +327,123 @@ public sealed class AppState
             rows.Add(synthetic);
         return rows;
     }
+
+    // ---- Chocolatey ------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Links installed programs to the Chocolatey packages they came from and turns "choco outdated" into
+    /// update lines. A package whose program is already newer (updated another way) is left out.
+    /// </summary>
+    async Task<List<UpdateItem>> ChocoItemsAsync(List<InstalledApp> apps, Dictionary<string, UpdateItem> prev, CancellationToken ct)
+    {
+        var res = new List<UpdateItem>();
+        foreach (var a in apps) a.ChocoId = null;
+        Stage("chk_choco");
+        var pkgs = (await Task.Run(() => Choco.Installed(), ct)).Where(p => !Choco.IsHelper(p.Id)).ToList();
+        var ids = pkgs.Select(p => p.Id).ToHashSet(Cmp);
+        // "7zip" + "7zip.install": the program belongs to "7zip", which is the one to update
+        foreach (var pk in pkgs.OrderBy(p => Choco.BaseId(p.Id) == p.Id ? 0 : 1))
+        {
+            var id = ids.Contains(Choco.BaseId(pk.Id)) ? Choco.BaseId(pk.Id) : pk.Id;
+            foreach (var a in apps.Where(a => a.ChocoId == null && a.Scope is InstallScope.Machine or InstallScope.User &&
+                                              (Scanner.SameApp(a.Name, pk.Title) || Scanner.SameApp(a.Name, Choco.BaseId(pk.Id)))))
+            {
+                a.ChocoId = id;
+                a.Recognized = true;
+            }
+        }
+
+        List<ChocoOutdated> outdated;
+        try { outdated = await Choco.GetOutdatedAsync(ct); }
+        catch { return res; }
+        var titles = pkgs.GroupBy(p => p.Id, Cmp).ToDictionary(g => g.Key, g => g.First().Title, Cmp);
+        foreach (var o in outdated)
+        {
+            var app = apps.FirstOrDefault(a => Cmp.Equals(a.ChocoId, o.Id));
+            if (app != null && Classifier.CompareVersions(app.Version, o.Available) >= 0) continue;
+            var title = titles.TryGetValue(o.Id, out var t) ? t : o.Id;
+            var it = new UpdateItem
+            {
+                Name = app?.Name ?? title, Id = o.Id, Current = o.Current, Available = o.Available, Source = Choco.Src,
+                IconKey = app?.Key,
+                State = IsSelfUpdating(o.Id, title) ? UpdState.SelfUpdating : UpdState.Available,
+                Ignored = Settings.Ignored.Contains(o.Id, Cmp),
+                Skipped = Settings.SkippedVersions.TryGetValue(o.Id, out var sv) && sv == o.Available,
+            };
+            if (it.State == UpdState.Available && prev.TryGetValue(Choco.Src + "|" + o.Id, out var p) &&
+                p.State == UpdState.Failed && p.Available == o.Available)
+            { it.State = UpdState.Failed; it.Note = p.Note; }
+            res.Add(it);
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// One line per program: when winget and Chocolatey both offer an update for it, Chocolatey's is kept
+    /// (the program was installed through it, so choco's records stay right) unless the user chose winget;
+    /// the other one is remembered so the menu can switch.
+    /// </summary>
+    void MergeChoco(List<UpdateItem> items, List<UpdateItem> choco, List<InstalledApp> apps)
+    {
+        foreach (var c in choco)
+        {
+            var w = items.FirstOrDefault(i => i.Source != Choco.Src &&
+                ((c.IconKey != null && i.IconKey == c.IconKey) || Scanner.SameApp(i.Name, c.Name)));
+            if (w == null) { items.Add(c); continue; }
+            bool useWinget = Settings.SourceChoice.TryGetValue(ChoiceKey(c, apps), out var ch) && ch == "winget";
+            var (keep, other) = useWinget ? (w, c) : (c, w);
+            keep.AltSource = other.Source; keep.AltId = other.Id; keep.AltName = other.Name;
+            keep.AltAvailable = other.Available; keep.AltCurrent = other.Current;
+            keep.IconKey ??= other.IconKey;
+            if (!useWinget) { items.Remove(w); items.Add(c); }
+        }
+    }
+
+    static string ChoiceKey(UpdateItem it, List<InstalledApp> apps) =>
+        apps.FirstOrDefault(a => a.Key == it.IconKey)?.Name ?? it.Name;
+
+    /// <summary>"Обновлять через winget / Chocolatey" for a program both sources know.</summary>
+    public void SwitchSource(UpdateItem it)
+    {
+        if (it.AltSource == null || it.AltId == null || JobRunning) return;
+        var other = new UpdateItem
+        {
+            Name = it.AltName ?? it.Name, Id = it.AltId, Current = it.AltCurrent ?? it.Current,
+            Available = it.AltAvailable ?? it.Available, Source = it.AltSource, IconKey = it.IconKey,
+            AltSource = it.Source, AltId = it.Id, AltName = it.Name, AltAvailable = it.Available, AltCurrent = it.Current,
+            State = IsSelfUpdating(it.AltId, it.Name) ? UpdState.SelfUpdating : UpdState.Available,
+            Ignored = Settings.Ignored.Contains(it.AltId, Cmp),
+            Skipped = Settings.SkippedVersions.TryGetValue(it.AltId, out var sv) && sv == it.AltAvailable,
+        };
+        Settings.SourceChoice[ChoiceKey(it, Apps)] = other.Source == Choco.Src ? Choco.Src : "winget";
+        Settings.Save();
+        var i = Items.IndexOf(it);
+        if (i >= 0) Items[i] = other; else Items.Add(other);
+        SaveCache();
+        Raise();
+    }
+
+    /// <summary>Chocolatey package that can replace a program found only in the web catalog (null = none / not here).</summary>
+    public string? ChocoInstallId(ProgramRow r)
+    {
+        if (r.Status != RowStatus.WebUpdate || r.SourceText != Chocolatey.WebSource || r.App == null) return null;
+        if (!Settings.SourceChoco || Choco.FindExe() == null) return null;
+        if (!Web.TryGetValue(r.App.Name, out var w) || w.Id.Length == 0) return null;
+        // a portable / command-line package would only unpack a second copy, not update this program
+        return w.Id.EndsWith(".portable", StringComparison.OrdinalIgnoreCase) ||
+               w.Id.EndsWith(".commandline", StringComparison.OrdinalIgnoreCase) ? null : w.Id;
+    }
+
+    /// <summary>"choco install" over the program installed by hand; from then on Chocolatey updates it.</summary>
+    public Task InstallViaChocoAsync(ProgramRow r, string id, Func<List<string>, bool?> askClose) =>
+        StartUpdatesAsync(new List<UpdateItem>
+        {
+            new()
+            {
+                Name = r.App!.Name, Id = id, Current = r.App.Version, Available = r.Available, Source = Choco.Src,
+                Mapped = true, IconKey = r.App.Key, State = UpdState.Available,
+            },
+        }, askClose);
 
     // ---- NVIDIA driver --------------------------------------------------------------------------
 
@@ -386,7 +523,7 @@ public sealed class AppState
 
     /// <summary>Would the program be shown as "Не опознана" (before the catalog lookup)?</summary>
     bool IsPlainUnknown(InstalledApp a) =>
-        !a.Recognized && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
+        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
         !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
@@ -463,7 +600,10 @@ public sealed class AppState
         if (added.Count == 0 && !removed) return false;
 
         foreach (var a in fresh)
+        {
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
+            a.ChocoId = o?.ChocoId;
+        }
 
         var icons = new Dictionary<string, Bitmap>(IconsByKey);
         await Task.Run(() =>
@@ -501,8 +641,17 @@ public sealed class AppState
             }
             else Gpu = null;
 
+            var prev = Items.GroupBy(i => i.Source + "|" + i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
             if (Winget.FindExe() == null)
             {
+                // Without winget, Chocolatey (if it is here) still works.
+                if (Settings.SourceChoco && Choco.FindExe() != null)
+                {
+                    var only = await ChocoItemsAsync(apps, prev, CancellationToken.None);
+                    Items = only;
+                    var freshC = only.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
+                    if (notify && freshC.Count > 0) NewUpdatesFound?.Invoke(freshC);
+                }
                 Apps = apps;
                 SaveCache();
                 if (notify && NewNvidiaDriver() is { } nvOnly) NewUpdatesFound?.Invoke(new List<UpdateItem> { nvOnly });
@@ -540,7 +689,6 @@ public sealed class AppState
                                    (a.Scope != InstallScope.Portable && known.Any(k => Scanner.SameApp(k, a.Name)));
             });
 
-            var prev = Items.GroupBy(i => i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
             var items = new List<UpdateItem>();
             foreach (var u in ups)
             {
@@ -556,7 +704,7 @@ public sealed class AppState
                     Skipped = Settings.SkippedVersions.TryGetValue(u.Id, out var sv) && sv == u.Available,
                 };
                 // keep the last error visible until the next successful update
-                if (it.State == UpdState.Available && prev.TryGetValue(u.Id, out var p) &&
+                if (it.State == UpdState.Available && prev.TryGetValue(it.Source + "|" + u.Id, out var p) &&
                     p.State == UpdState.Failed && p.Available == u.Available)
                 {
                     it.State = UpdState.Failed;
@@ -581,16 +729,27 @@ public sealed class AppState
                     Ignored = Settings.Ignored.Contains(id, Cmp),
                     Skipped = Settings.SkippedVersions.TryGetValue(id, out var sv2) && sv2 == latest,
                 };
-                if (prev.TryGetValue(id, out var p) && p.State == UpdState.Failed && p.Available == latest)
+                if (prev.TryGetValue("winget|" + id, out var p) && p.State == UpdState.Failed && p.Available == latest)
                 { it.State = UpdState.Failed; it.Note = p.Note; }
                 items.Add(it);
             }
+
+            // Chocolatey on this PC: its programs and their updates, joined with winget's list without doubles.
+            bool chocoHere = Settings.SourceChoco && Choco.FindExe() != null;
+            if (chocoHere)
+            {
+                foreach (var it in items)
+                    it.IconKey ??= apps.FirstOrDefault(a => Scanner.SameApp(a.Name, it.Name))?.Key;
+                MergeChoco(items, await ChocoItemsAsync(apps, prev, ct), apps);
+            }
+            else foreach (var a in apps) a.ChocoId = null;
 
             // Programs winget doesn't know: ask the Chocolatey catalog (once a day per program).
             if (Settings.SourceWeb)
             {
                 var ask = apps.Where(IsPlainUnknown)
-                    .Where(a => !Web.TryGetValue(a.Name, out var w) || DateTime.Now - w.Checked > TimeSpan.FromHours(20))
+                    .Where(a => !Web.TryGetValue(a.Name, out var w) || DateTime.Now - w.Checked > TimeSpan.FromHours(20) ||
+                                (chocoHere && w.Version.Length > 0 && w.Id.Length == 0)) // older answer without the package id
                     .Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(60).ToList();
                 if (ask.Count > 0)
                 {
@@ -846,7 +1005,7 @@ public sealed class AppState
         {
             Time = DateTime.Now,
             Name = it.Name,
-            Method = "winget",
+            Method = it.Source == Choco.Src ? Choco.Display : "winget",
             What = what,
             Arg = arg,
             Ok = state == UpdState.Done,

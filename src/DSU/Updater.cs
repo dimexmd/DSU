@@ -35,7 +35,7 @@ public static class Updater
     {
         var shortcutsBefore = deleteShortcuts ? DesktopShortcuts() : null;
         // --ignore-security-hash only works after this admin-only winget setting is on
-        if (items.Any(i => i.Options.SkipHash))
+        if (items.Any(i => i.Options.SkipHash && i.Source != Choco.Src))
             await Winget.RunAsync("settings --enable InstallerHashOverride", TimeSpan.FromMinutes(1), ct);
 
         foreach (var it in items)
@@ -66,15 +66,32 @@ public static class Updater
 
                 // 2) Install.
                 var tracker = new ProgressTracker(it.Id, report);
-                var args = install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts);
-                var (code, output) = await Winget.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
-                var (outcome, what, arg) = Winget.Explain(code, output);
-                // For "install" this code means the id is not in the catalog at all.
-                if (install && what == "x_notinstalled") what = "x_nopackage";
+                bool choco = it.Source == Choco.Src;
+                string args;
+                int code;
+                string output;
+                Winget.Outcome outcome;
+                string what, arg;
+                if (choco)
+                {
+                    // Chocolatey: one command, no install types to try (its packages decide that themselves).
+                    args = install ? Choco.InstallArgs(it.Id) : Choco.UpgradeArgs(it.Id);
+                    (code, output) = Choco.FindExe() == null ? (-2, "choco.exe not found") : await Choco.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
+                    (outcome, what, arg) = code == -2 ? (Winget.Outcome.Failed, "x_choco_missing", "") : Choco.Explain(code, output);
+                }
+                else
+                {
+                    args = install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts);
+                    (code, output) = await Winget.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
+                    (outcome, what, arg) = Winget.Explain(code, output);
+                    // For "install" this code means the id is not in the catalog at all.
+                    if (install && what == "x_notinstalled") what = "x_nopackage";
+                }
 
                 if (outcome == Winget.Outcome.Ok)
                 {
-                    var done = what != "x_ok" ? what
+                    var done = choco ? (waitedForBusy && what == "x_choco_ok" ? "x_busy_ok" : what)
+                        : what != "x_ok" ? what
                         : waitedForBusy ? "x_busy_ok"
                         : install && !it.Install ? "x_ok_install"
                         : opts.Scope == it.Options.Scope ? what
@@ -91,14 +108,14 @@ public static class Updater
                     await Task.Delay(BusyRetryDelay, ct);
                     continue;
                 }
-                var detail = Winget.Detail(args, output);
+                var detail = choco ? Choco.Detail(args, output) : Winget.Detail(args, output);
                 firstFail ??= (what, arg, detail);
 
                 // 4) Wrong install type. "No applicable update": winget wants an installer of the other type.
                 // "No installed package found" (0x8A150014): the program isn't installed in the type that was asked
                 // for (e.g. "only for me" for a program installed for all users). A type the user chose by hand is
                 // kept for the first case (as before), but not for the second, where it is plainly wrong.
-                if (!install && (what is "x_noapplicable" or "x_notinstalled") &&
+                if (!choco && !install && (what is "x_noapplicable" or "x_notinstalled") &&
                     (it.Options.Scope == "" || what == "x_notinstalled"))
                 {
                     var next = ScopeOrder(it.InstalledScope).FirstOrDefault(sc => !tried.Contains(sc));
@@ -114,7 +131,7 @@ public static class Updater
                 // installed for all users, so "winget install" runs the new installer over it, the same way mapped
                 // programs are updated. Not for per-user programs: the admin helper may see another user's profile,
                 // and the copy could end up installed twice.
-                if (!install && what == "x_notinstalled" && it.InstalledScope == "machine")
+                if (!choco && !install && what == "x_notinstalled" && it.InstalledScope == "machine")
                 {
                     install = true;
                     opts = new PackageOptions { Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };
@@ -203,7 +220,9 @@ public static class Updater
                 double b = Num(m.Groups[3].Value) * Unit(m.Groups[4].Value);
                 if (b > 0) pct = (int)Math.Clamp(a * 100 / b, 0, 100);
             }
-            else if (Pct.Match(s) is { Success: true } pm && s.Any(c => c is '█' or '▒' or '#'))
+            // winget draws a bar of blocks; choco prints "Progress: Downloading name 1.2... 45%"
+            else if (Pct.Match(s) is { Success: true } pm &&
+                     (s.Any(c => c is '█' or '▒' or '#') || s.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase)))
                 pct = Math.Clamp(int.Parse(pm.Groups[1].Value), 0, 100);
 
             if (pct >= 0) Send("download", pct);
