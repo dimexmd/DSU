@@ -17,6 +17,8 @@ public sealed class InstalledApp
     public string Key => Name + "|" + Version;
     /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
     public bool Recognized { get; set; }
+    /// <summary>Id of the Chocolatey package this program was installed with (null = not through Chocolatey).</summary>
+    public string? ChocoId { get; set; }
 }
 
 public sealed class WingetEntry
@@ -46,6 +48,12 @@ public sealed class UpdateItem
     public bool Mapped { get; set; }
     /// <summary>The user chose to skip exactly this available version.</summary>
     public bool Skipped { get; set; }
+    /// <summary>The same program can also be updated through the other source (winget ⇄ Chocolatey).</summary>
+    public string? AltSource { get; set; }
+    public string? AltId { get; set; }
+    public string? AltAvailable { get; set; }
+    public string? AltCurrent { get; set; }
+    public string? AltName { get; set; }
 }
 
 /// <summary>One progress line written by the update worker.</summary>
