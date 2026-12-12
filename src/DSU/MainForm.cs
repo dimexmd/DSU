@@ -625,7 +625,7 @@ public sealed class MainForm : Form
         switch (v)
         {
             case View.Programs:
-                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 250), ("col_source", 80), ("col_action", 112), ("col_check", 34));
+                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 230), ("col_source", 130), ("col_action", 112), ("col_check", 34));
                 _list.Columns[6].DisplayIndex = 0;   // the checkbox column is shown first, on the left
                 break;
             case View.Log:

@@ -65,8 +65,8 @@ public static class Updater
                     report(new JobEvent { Id = it.Id, State = UpdState.Running });
 
                 // 2) Install.
-                var tracker = new ProgressTracker(it.Id, report);
                 bool choco = it.Source == Choco.Src;
+                var tracker = new ProgressTracker(it.Id, report, choco);
                 string args;
                 int code;
                 string output;
@@ -197,7 +197,8 @@ public static class Updater
         : new[] { "", "user", "machine" };
 
     /// <summary>Turns winget's redrawn progress bar into "download N%" / "install" events.</summary>
-    sealed class ProgressTracker(string id, Action<JobEvent> report)
+    /// <param name="choco">choco prints its sources' web addresses too: there only "Progress:" lines count.</param>
+    sealed class ProgressTracker(string id, Action<JobEvent> report, bool choco = false)
     {
         static readonly Regex Bytes = new(
             @"([\d.,]+)\s*(B|KB|MB|GB|Б|КБ|МБ|ГБ)\s*/\s*([\d.,]+)\s*(B|KB|MB|GB|Б|КБ|МБ|ГБ)",
@@ -226,7 +227,7 @@ public static class Updater
                 pct = Math.Clamp(int.Parse(pm.Groups[1].Value), 0, 100);
 
             if (pct >= 0) Send("download", pct);
-            else if (s.Contains("://")) Send("download", 0);
+            else if (!choco && s.Contains("://")) Send("download", 0);
             else if (_phase == "download" && !s.All(c => c is '-' or '\\' or '|' or '/' or ' '))
                 Send("install", -1);   // first ordinary line after the download: installer started
         }

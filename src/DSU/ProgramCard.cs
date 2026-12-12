@@ -45,7 +45,7 @@ public sealed class ProgramCard : Form
             Row("card_alt", Loc.F("card_alt_text", Choco.SourceName(alt)!, r.Item.AltAvailable ?? ""));
         else if (r.Item == null && r.App?.ChocoId is { } cid)
             Row("card_choco", cid);
-        Row("card_id", r.Item?.Id);
+        Row(r.Item?.Source == Choco.Src ? "card_choco" : "card_id", r.Item?.Id);
         Row("card_note", r.Note);
         Row("col_publisher", r.App?.Publisher);
         Row("col_scope", r.App != null ? Loc.T("scope_" + r.App.Scope) : null);

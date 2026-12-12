@@ -86,13 +86,15 @@ jobs:
               IntPtr old = SelectObject(mem, bmp); BitBlt(mem, 0, 0, w, h, src, 0, 0, 0x00CC0020 | 0x40000000); SelectObject(mem, old); DeleteDC(mem); ReleaseDC(IntPtr.Zero, src); return bmp; }
             public static void Click(int x, int y, bool right) { SetCursorPos(x, y); System.Threading.Thread.Sleep(200);
               if (right) { mouse_event(8,0,0,0,0); mouse_event(16,0,0,0,0); } else { mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); } }
+            [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, int extra);
+            public static void AppsKey() { keybd_event(0x5D, 0, 0, 0); System.Threading.Thread.Sleep(50); keybd_event(0x5D, 0, 2, 0); }
             public static void Dbl(int x, int y) { Click(x, y, false); System.Threading.Thread.Sleep(80); Click(x, y, false); }
           }
           "@
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "Screen: $($b.Width)x$($b.Height)"
           New-Item -ItemType Directory out/DSU-data, shots -Force | Out-Null
-          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190 } | ConvertTo-Json | Set-Content out/DSU-data/settings.json
+          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190; ColumnWidths = @{ Programs = @(215, 70, 75, 150, 130, 80, 30) } } | ConvertTo-Json -Depth 4 | Set-Content out/DSU-data/settings.json
           # journal lines from the real worker results above
           $t = (Get-Date).AddMinutes(-10)
           $lines = Get-Content (Join-Path $env:RUNNER_TEMP 'final-events.txt') | ForEach-Object {
@@ -126,12 +128,13 @@ jobs:
           $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("notepad")
           Start-Sleep 2
           [W]::Click(420, 199, $false); Start-Sleep 1
-          [W]::Click(420, 199, $true); Start-Sleep 2; Shot "2-menyu"
+          [W]::AppsKey(); Start-Sleep 2; Shot "2-menyu"
           [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
           [W]::Dbl(420, 199); Start-Sleep 6; Shot "3-kartochka"
           [System.Windows.Forms.SendKeys]::SendWait("%{F4}"); Start-Sleep 2
           $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("")
           Start-Sleep 2
+          $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("")
           [W]::Click(102, 229, $false); Start-Sleep 3; Shot "4-zhurnal"
           $gear = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
                    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, [string][char]0xE713)))
@@ -139,7 +142,7 @@ jobs:
           Start-Sleep 3; Shot "5-nastroyki"
           # scroll the settings page down to the sources
           [W]::Click(600, 400, $false)
-          for ($k = 0; $k -lt 6; $k++) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }
+          for ($k = 0; $k -lt 4; $k++) { [W]::mouse_event(0x0800, 0, 0, -120, 0); Start-Sleep -Milliseconds 200 }
           Start-Sleep 2; Shot "6-nastroyki-istochniki"
 
       - name: Save screenshots to branch preview-shots-choco

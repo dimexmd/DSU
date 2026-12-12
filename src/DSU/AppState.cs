@@ -346,7 +346,7 @@ public sealed class AppState
         {
             var id = ids.Contains(Choco.BaseId(pk.Id)) ? Choco.BaseId(pk.Id) : pk.Id;
             foreach (var a in apps.Where(a => a.ChocoId == null && a.Scope is InstallScope.Machine or InstallScope.User &&
-                                              (Scanner.SameApp(a.Name, pk.Title) || Scanner.SameApp(a.Name, Choco.BaseId(pk.Id)))))
+                                              (Like(a.Name, pk.Title) || Like(a.Name, Choco.BaseId(pk.Id)))))
             {
                 a.ChocoId = id;
                 a.Recognized = true;
@@ -388,7 +388,7 @@ public sealed class AppState
         foreach (var c in choco)
         {
             var w = items.FirstOrDefault(i => i.Source != Choco.Src &&
-                ((c.IconKey != null && i.IconKey == c.IconKey) || Scanner.SameApp(i.Name, c.Name)));
+                ((c.IconKey != null && i.IconKey == c.IconKey) || Like(i.Name, c.Name)));
             if (w == null) { items.Add(c); continue; }
             bool useWinget = Settings.SourceChoice.TryGetValue(ChoiceKey(c, apps), out var ch) && ch == "winget";
             var (keep, other) = useWinget ? (w, c) : (c, w);
@@ -398,6 +398,10 @@ public sealed class AppState
             if (!useWinget) { items.Remove(w); items.Add(c); }
         }
     }
+
+    /// <summary>Same program, also when one name carries a version: "sbt 1.12.12" = "sbt".</summary>
+    static bool Like(string a, string b) =>
+        Scanner.SameApp(a, b) || Scanner.SameApp(Classifier.SearchName(a), Classifier.SearchName(b));
 
     static string ChoiceKey(UpdateItem it, List<InstalledApp> apps) =>
         apps.FirstOrDefault(a => a.Key == it.IconKey)?.Name ?? it.Name;
