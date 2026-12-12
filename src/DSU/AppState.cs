@@ -198,7 +198,7 @@ public sealed class AppState
                         Ignored = Settings.Ignored.Contains(mid, Cmp),
                     });
             }
-            else if (r.SourceText == Chocolatey.WebSource || (r.App != null && IsPlainUnknown(r.App)))
+            else if (r.SourceText == Chocolatey.WebSource || (r.App != null && (IsPlainUnknown(r.App) || IsUncheckedSelf(r.App))))
             {
                 Web[name] = await Chocolatey.LookupAsync(name);
                 if (r.App != null && Settings.SourceWinget && NewerOnWeb(r.App) &&
@@ -235,7 +235,7 @@ public sealed class AppState
             var now = BuildRows().FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             return now?.Status switch
             {
-                RowStatus.Update or RowStatus.WebUpdate => (Loc.F("one_update", name, now.Available), true),
+                RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate => (Loc.F("one_update", name, now.Available), true),
                 RowStatus.Latest => (Loc.F("one_latest", name), false),
                 RowStatus.Unknown => (Loc.F("one_unknown", name), false),
                 _ => (Loc.F("one_other", name), false),
@@ -261,7 +261,7 @@ public sealed class AppState
             InstalledApp? app = it.IconKey != null && byKey.TryGetValue(it.IconKey, out var a0) ? a0 : null;
             if (app != null) used.Add(app.Key);
             var st = it.Ignored || it.Skipped ? RowStatus.Ignored
-                : it.State == UpdState.SelfUpdating ? RowStatus.SelfUpdating
+                : it.State == UpdState.SelfUpdating ? RowStatus.SelfUpdate
                 : RowStatus.Update;
             rows.Add(new ProgramRow { Name = app?.Name ?? it.Name, App = app, Item = it, Status = st });
         }
@@ -301,6 +301,19 @@ public sealed class AppState
                     Status = newer ? RowStatus.WebUpdate : RowStatus.Latest,
                     WebVersion = newer ? w.Version : null,
                     WebUrl = w.Url,
+                    SourceText = Chocolatey.WebSource,
+                });
+                continue;
+            }
+            if (IsUncheckedSelf(a) && Settings.SourceWeb && Web.TryGetValue(a.Name, out var sw) && sw.Version.Length > 0)
+            {
+                bool newer = Classifier.CompareVersions(sw.Version, a.Version) > 0;
+                rows.Add(new ProgramRow
+                {
+                    Name = a.Name, App = a,
+                    Status = newer ? RowStatus.SelfUpdate : RowStatus.Latest,
+                    WebVersion = newer ? sw.Version : null,
+                    WebUrl = sw.Url,
                     SourceText = Chocolatey.WebSource,
                 });
                 continue;
@@ -484,7 +497,7 @@ public sealed class AppState
 
     /// <summary>Catalog says "newer version" for a program winget didn't recognize: does winget know it by name?</summary>
     bool NewerOnWeb(InstalledApp a) =>
-        IsPlainUnknown(a) && Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0 &&
+        (IsPlainUnknown(a) || IsUncheckedSelf(a)) && Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0 &&
         Classifier.CompareVersions(w.Version, a.Version) > 0;
 
     // ---- NVIDIA driver --------------------------------------------------------------------------
@@ -569,6 +582,12 @@ public sealed class AppState
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
         !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
+
+    /// <summary>A program that updates itself and that winget didn't recognize: its version is looked up in the catalog too.</summary>
+    bool IsUncheckedSelf(InstalledApp a) =>
+        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
+        !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
+        Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
 
     static string CachePath => Path.Combine(Settings.DataDir, "cache.json");
 
@@ -789,7 +808,7 @@ public sealed class AppState
             // Programs winget doesn't know: ask the Chocolatey catalog (once a day per program).
             if (Settings.SourceWeb)
             {
-                var ask = apps.Where(IsPlainUnknown)
+                var ask = apps.Where(a => IsPlainUnknown(a) || IsUncheckedSelf(a))
                     .Where(a => !Web.TryGetValue(a.Name, out var w) || DateTime.Now - w.Checked > TimeSpan.FromHours(20) ||
                                 (chocoHere && w.Version.Length > 0 && w.Id.Length == 0)) // older answer without the package id
                     .Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(60).ToList();

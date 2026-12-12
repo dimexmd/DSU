@@ -9,6 +9,7 @@ public enum RowStatus
     Latest,        // winget knows it and there is nothing newer
     Unknown,       // no source knows it
     SelfUpdating,  // updates itself (browser, Office, antivirus…)
+    SelfUpdate,    // updates itself, but a newer version than the installed one is out (shown with both versions)
     Game,          // updated by Steam / a game launcher
     Store,         // Microsoft Store app — the Store updates it
     Component,     // driver, runtime part, Windows update…
@@ -40,7 +41,7 @@ public sealed class ProgramRow
     /// <summary>Order in the list: updates first, then the rest by importance.</summary>
     public int SortGroup => Status switch
     {
-        RowStatus.Update or RowStatus.WebUpdate => 0,
+        RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate => 0,
         RowStatus.Latest => 1,
         RowStatus.Unknown or RowStatus.Abandoned => 2,
         RowStatus.SelfUpdating or RowStatus.Game or RowStatus.Store => 3,

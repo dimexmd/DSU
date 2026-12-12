@@ -130,6 +130,7 @@ public static class Loc
         ["rs_latest"] = ("Последняя версия", "Ultima versiune"),
         ["rs_unknown"] = ("Не опознана", "Neidentificat"),
         ["rs_self"] = ("Обновляется сама", "Se actualizează singur"),
+        ["rs_self_new"] = ("Есть обновление · обновляется сама", "Actualizare disponibilă · se actualizează singur"),
         ["rs_game"] = ("Игра — обновляет Steam / лаунчер", "Joc — actualizat de Steam / launcher"),
         ["rs_component"] = ("Компонент / драйвер", "Componentă / driver"),
         ["rs_store"] = ("Обновляет Microsoft Store", "Actualizat de Microsoft Store"),

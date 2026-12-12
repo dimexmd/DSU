@@ -14,21 +14,20 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - name: Build
         run: dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DsuVariant=lite -p:DsuBuild=check -o out
-      - name: winget 1.30 + WinSCP 6.7.1 for all users
+      - name: winget 1.30 + older Chrome, Firefox, Edge versions in the uninstall list
         shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
           try { Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber; Repair-WinGetPackageManager -Version 1.30.320 -Force -AllUsers -ErrorAction Stop } catch { "repair: $_" }
           winget --version
-          $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
-          winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope machine --silent @c | Select-Object -Last 1
-          # as on DIMEX's PC: machine install whose name still carries the version ("WinSCP 6.7.1")
-          $k = Get-ChildItem HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like 'WinSCP*' } | Select-Object -First 1
-          "ARP key: $($k.Name)"
-          Set-ItemProperty -Path $k.PSPath -Name DisplayName -Value 'WinSCP 6.7.1'
-          "--- full list, WinSCP row"; winget list @('--accept-source-agreements','--disable-interactivity') | Select-String WinSCP
-          "--- upgrade, WinSCP row"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Select-String WinSCP
-          "--- list --name WinSCP"; winget list --name WinSCP --disable-interactivity
+          # Pretend these browsers are a few versions behind, as on a PC where they haven't restarted yet.
+          $keys = Get-ChildItem HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall
+          foreach ($k in $keys) {
+            $p = Get-ItemProperty $k.PSPath
+            $old = switch -Wildcard ($p.DisplayName) { 'Google Chrome' { '120.0.6099.110' } 'Mozilla Firefox*' { '120.0.1' } 'Microsoft Edge' { '120.0.2210.91' } default { $null } }
+            if ($old) { "$($p.DisplayName): $($p.DisplayVersion) -> $old"; Set-ItemProperty -Path $k.PSPath -Name DisplayVersion -Value $old }
+          }
+          "--- upgrade, browsers"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Select-String 'Chrome|Firefox|Edge'
       - name: DSU check and screenshot
         shell: powershell
         run: |
@@ -55,37 +54,25 @@ jobs:
           for ($i = 0; $i -lt 80; $i++) { Start-Sleep 5; if ((Get-Content out/DSU-data/settings.json -Raw) -match '"LastCheck":\s*"\d') { "check finished after $(5 * ($i + 1)) s"; break } }
           Start-Sleep 5
           $c = Get-Content out/DSU-data/cache.json -Raw | ConvertFrom-Json
-          "--- WinSCP in DSU"
-          $c.Items | Where-Object Name -match 'WinSCP' | Format-List Name, Id, Source, Current, Available, State | Out-String -Width 200
-          $c.Apps | Where-Object Name -match 'WinSCP' | Format-List Name, Version, Recognized, Scope | Out-String -Width 200
+          "--- browsers in DSU"
+          $c.Items | Where-Object Name -match 'Chrome|Firefox|Edge' | Format-List Name, Id, Source, Current, Available, State | Out-String -Width 200
+          $c.Apps | Where-Object Name -match 'Chrome|Firefox|Edge' | Format-List Name, Version, Recognized, Scope | Out-String -Width 200
           "--- saved winget answers: " + ((Get-ChildItem out/DSU-data -Filter 'winget-*.txt' | ForEach-Object { "$($_.Name) $($_.Length) B" }) -join ', ')
           $root = [System.Windows.Automation.AutomationElement]::RootElement
           $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)))
           $edit = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-          $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("winscp")
-          Start-Sleep 2; Shot "1-winscp"
-          Stop-Process -Id $p.Id -Force
-      - name: DSU worker - update WinSCP through winget
-        shell: pwsh
-        run: |
-          ./check/run-job.ps1 -Exe out/DSU.exe -Id WinSCP.WinSCP
-          winget list --name WinSCP --disable-interactivity
-      - name: DSU check after the update
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-          '' | Out-Null
-          (Get-Content out/DSU-data/settings.json -Raw) -replace '"LastCheck":\s*"[^"]*",?', '' | Set-Content out/DSU-data/settings.json
-          $p = Start-Process out/DSU.exe -PassThru
-          for ($i = 0; $i -lt 80; $i++) { Start-Sleep 5; if ((Get-Content out/DSU-data/settings.json -Raw) -match '"LastCheck":\s*"\d') { break } }
-          Start-Sleep 8
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)))
-          $edit = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-          $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("winscp")
-          Start-Sleep 2
-          $bmp = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
-          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$PWD/shots/2-winscp-posle.png"); $g.Dispose(); $bmp.Dispose()
+          Start-Sleep 2; Shot "1-vse"
+          $all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+          $est = -join [char[]](0x415,0x441,0x442,0x44C)   # the word on the updates tab, kept out of the script's encoding
+          $btn = $all | Where-Object { $_.Current.Name -like "$est *" -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::ListItem } | Select-Object -First 1
+          "updates tab: $($btn.Current.Name) / $($btn.Current.ControlType.ProgrammaticName)"
+          if ($btn) {
+            $r = $btn.Current.BoundingRectangle
+            [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($r.X + $r.Width / 2)), ([int]($r.Y + $r.Height / 2))
+            Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -Name M -Namespace U
+            [U.M]::mouse_event(2, 0, 0, 0, 0); [U.M]::mouse_event(4, 0, 0, 0, 0)
+            Start-Sleep 2; Shot "2-est-obnovleniya"
+          }
           Stop-Process -Id $p.Id -Force
       - name: Save screenshots to branch preview-shots-winget
         if: always()
@@ -95,5 +82,5 @@ jobs:
           git checkout --orphan preview-shots-winget
           git rm -rfq --cached .
           git add -f shots/*.png
-          git commit -qm "winget by name screenshots ${{ github.run_number }}"
+          git commit -qm "self-updating preview screenshots ${{ github.run_number }}"
           git push -f origin preview-shots-winget
