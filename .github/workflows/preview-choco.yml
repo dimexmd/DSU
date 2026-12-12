@@ -34,7 +34,7 @@ jobs:
           function Older($id, $back) {
             $v = choco search $id --exact --all-versions -r | ForEach-Object { ($_ -split '\|')[1] } |
                  Where-Object { $_ -match '^\d+(\.\d+){1,3}$' } | Sort-Object { [version]$_ } -Descending
-            "$id versions: " + ($v | Select-Object -First 6) -join ', '
+            Write-Host ("$id versions: " + (($v | Select-Object -First 6) -join ', '))
             return $v[$back]
           }
           $np = Older 'notepadplusplus' 3
