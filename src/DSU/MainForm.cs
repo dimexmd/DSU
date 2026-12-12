@@ -1183,7 +1183,7 @@ public sealed class MainForm : Form
         UpdateItem? it = null;
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
         {
-            if (pr.Status is RowStatus.Update or RowStatus.SelfUpdate) it = pr.Item;
+            if (pr.Status == RowStatus.Update || (pr.Status == RowStatus.SelfUpdate && pr.Item != null)) it = pr.Item;
             else if (pr.Status == RowStatus.WebUpdate || (pr.Status == RowStatus.SelfUpdate && pr.Item == null)) webUrl = pr.WebUrl;
         }
         if (it == null && webUrl == null)
