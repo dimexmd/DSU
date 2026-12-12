@@ -4,22 +4,34 @@ jobs:
   probe:
     runs-on: windows-latest
     steps:
-      - shell: pwsh
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build
+        run: dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DsuVariant=lite -p:DsuBuild=check -o out
+      - name: winget 1.30 + old TeamViewer/WinSCP
+        shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
-          "=== winget before"; winget --version
-          try {
-            Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
-            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber
-            Repair-WinGetPackageManager -Version 1.30.320 -Force -AllUsers -ErrorAction Stop
-          } catch { "repair failed: $_" }
-          "=== winget after"; winget --version
+          try { Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber; Repair-WinGetPackageManager -Version 1.30.320 -Force -AllUsers -ErrorAction Stop } catch { "repair: $_" }
+          winget --version
           $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
           winget install --id TeamViewer.TeamViewer -e --version 15.84.7 --silent @c | Select-Object -Last 1
           winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope user --silent @c | Select-Object -Last 1
-          New-Item -ItemType Directory out | Out-Null
-          $exe = (Get-Command winget).Source
-          foreach ($a in @(@('upgrade','upgrade --include-unknown --accept-source-agreements --disable-interactivity'), @('list','list --accept-source-agreements --disable-interactivity'))) {
-            Start-Process -FilePath $exe -ArgumentList $a[1] -NoNewWindow -Wait -RedirectStandardOutput "out\$($a[0]).txt" -RedirectStandardError "out\$($a[0]).err"
-          }
-          foreach ($f in 'upgrade.txt','list.txt') { "B64BEGIN $f"; [Convert]::ToBase64String([IO.File]::ReadAllBytes("out\$f")) -split '(.{1000})' | ? { $_ } | % { "B64 $_" }; "B64END $f" }
+      - name: Run DSU check
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out/DSU-data -Force | Out-Null
+          '{}' | Set-Content out/DSU-data/settings.json
+          $p = Start-Process out/DSU.exe -PassThru
+          for ($i = 0; $i -lt 80; $i++) { Start-Sleep 5; if ((Get-Content out/DSU-data/settings.json -Raw) -match '"LastCheck":\s*"\d') { "check finished after $(5*($i+1)) s"; break } }
+          Start-Sleep 5
+          $c = Get-Content out/DSU-data/cache.json -Raw | ConvertFrom-Json
+          "--- Items: $($c.Items.Count)"
+          $c.Items | Format-Table Name, Id, Source, Current, Available, State -AutoSize | Out-String -Width 250
+          "--- Apps teamviewer/winscp"
+          $c.Apps | Where-Object Name -match 'TeamViewer|WinSCP' | Format-List * | Out-String -Width 250
+          "--- Web"
+          $c.Web.PSObject.Properties | % { "$($_.Name) = $($_.Value.Version) $($_.Value.Id)" }
+          "--- settings"; Get-Content out/DSU-data/settings.json -Raw
+          Stop-Process -Id $p.Id -Force
