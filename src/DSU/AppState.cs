@@ -60,7 +60,7 @@ public sealed class AppState
     void Raise() => Changed?.Invoke();
 
     public IEnumerable<UpdateItem> Actionable =>
-        Items.Where(i => !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed);
+        Items.Where(i => !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed && !IsSelfUpdating(i.Id, i.Name));
 
     // ---- self-updating / ignore ---------------------------------------------------------
 
@@ -478,7 +478,7 @@ public sealed class AppState
         List<WingetEntry> list;
         try { list = await Winget.ListOneAsync(null, Classifier.SearchName(a.Name), ct); }
         catch { return null; }
-        var e = list.FirstOrDefault(x => x.Source.Length > 0 && !x.Id.Contains('\\') && !x.Id.EndsWith('…') &&
+        var e = list.FirstOrDefault(x => x.Source.Length > 0 && x.Id.Contains('.') && !x.Id.Contains('\\') && !x.Id.EndsWith('…') &&
                                          Scanner.SameApp(x.Name, a.Name) &&
                                          Classifier.CompareVersions(x.Version, a.Version) == 0);
         if (e == null || e.Available.Length == 0 || Classifier.CompareVersions(e.Available, a.Version) <= 0) return null;
@@ -929,7 +929,7 @@ public sealed class AppState
     {
         if (JobRunning || Checking) return;
         var items = requested
-            .Where(i => i.State is UpdState.Available or UpdState.Failed && !i.Id.EndsWith('…'))
+            .Where(i => i.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating && !i.Id.EndsWith('…'))
             .ToList();
         if (items.Count == 0) return;
 
