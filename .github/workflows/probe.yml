@@ -7,10 +7,21 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
+          "=== winget before"; winget --version
+          try {
+            Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+            Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber
+            Repair-WinGetPackageManager -Version 1.30.320 -Force -AllUsers -ErrorAction Stop
+          } catch { "repair failed: $_" }
+          "=== winget after"; winget --version
           $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
-          "=== install TeamViewer 15.84.7"; winget install --id TeamViewer.TeamViewer -e --version 15.84.7 --silent @c | Select-Object -Last 3
-          "=== install WinSCP 6.7.1 (user)"; winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope user --silent @c | Select-Object -Last 3
-          "=== winget list teamviewer"; winget list teamviewer --disable-interactivity
-          "=== winget list winscp"; winget list winscp --disable-interactivity
-          "=== winget upgrade (full)"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity
-          "=== ARP"; Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*,HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | ? { $_.DisplayName -match 'TeamViewer|WinSCP' } | % { "$($_.PSChildName) | $($_.DisplayName) | $($_.DisplayVersion) | $($_.Publisher)" }
+          winget install --id TeamViewer.TeamViewer -e --version 15.84.7 --silent @c | Select-Object -Last 1
+          winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope user --silent @c | Select-Object -Last 1
+          New-Item -ItemType Directory out | Out-Null
+          $exe = (Get-Command winget).Source
+          foreach ($a in @(@('upgrade','upgrade --include-unknown --accept-source-agreements --disable-interactivity'), @('list','list --accept-source-agreements --disable-interactivity'))) {
+            Start-Process -FilePath $exe -ArgumentList $a[1] -NoNewWindow -Wait -RedirectStandardOutput "out\$($a[0]).txt" -RedirectStandardError "out\$($a[0]).err"
+          }
+          Get-ChildItem out | % { "$($_.Name) $($_.Length)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: out }
