@@ -94,7 +94,7 @@ jobs:
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "Screen: $($b.Width)x$($b.Height)"
           New-Item -ItemType Directory out/DSU-data, shots -Force | Out-Null
-          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190; ColumnWidths = @{ Programs = @(215, 70, 75, 150, 130, 80, 30) } } | ConvertTo-Json -Depth 4 | Set-Content out/DSU-data/settings.json
+          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190; ColumnWidths = @{ Programs = @(195, 70, 75, 150, 130, 100, 30) } } | ConvertTo-Json -Depth 4 | Set-Content out/DSU-data/settings.json
           # journal lines from the real worker results above
           $t = (Get-Date).AddMinutes(-10)
           $lines = Get-Content (Join-Path $env:RUNNER_TEMP 'final-events.txt') | ForEach-Object {
@@ -128,7 +128,10 @@ jobs:
           $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("notepad")
           Start-Sleep 2
           [W]::Click(420, 199, $false); Start-Sleep 1
-          [W]::AppsKey(); Start-Sleep 2; Shot "2-menyu"
+          [W]::Click(420, 199, $true); Start-Sleep -Milliseconds 500; Shot "2-menyu"
+          Start-Sleep -Milliseconds 700; Shot "2-menyu-b"
+          [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
+          [W]::Click(420, 199, $false); [W]::AppsKey(); Start-Sleep -Milliseconds 600; Shot "2-menyu-c"
           [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
           [W]::Dbl(420, 199); Start-Sleep 6; Shot "3-kartochka"
           [System.Windows.Forms.SendKeys]::SendWait("%{F4}"); Start-Sleep 2
