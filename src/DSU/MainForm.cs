@@ -1133,7 +1133,7 @@ public sealed class MainForm : Form
     int _btnColumn = -1;
 
     bool CanUpdate(UpdateItem it) =>
-        !it.Ignored && it.State is UpdState.Available or UpdState.Failed && !_state.JobRunning && !_state.Checking;
+        !it.Ignored && it.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating && !_state.JobRunning && !_state.Checking;
 
     // ---- checkboxes: choose which updates "Обновить выбранные" installs --------------------
 
@@ -1141,8 +1141,10 @@ public sealed class MainForm : Form
     /// <summary>Updates the user unticked (new ones are ticked by default).</summary>
     readonly HashSet<string> _unchecked = new(StringComparer.OrdinalIgnoreCase);
 
-    static bool Checkable(ProgramRow r) =>
-        r.Status == RowStatus.Update && r.Item is { Ignored: false } it && it.State is UpdState.Available or UpdState.Failed;
+    /// <summary>Programs that update themselves get no box: "Обновить все" leaves them alone, the row button still updates one.</summary>
+    bool Checkable(ProgramRow r) =>
+        r.Status == RowStatus.Update && r.Item is { Ignored: false } it && it.State is UpdState.Available or UpdState.Failed &&
+        !_state.IsSelfUpdating(it.Id, it.Name);
 
     IEnumerable<UpdateItem> Chosen() => _state.Actionable.Where(i => !_unchecked.Contains(i.Id));
 
@@ -1181,7 +1183,7 @@ public sealed class MainForm : Form
         UpdateItem? it = null;
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
         {
-            if (pr.Status == RowStatus.Update) it = pr.Item;
+            if (pr.Status == RowStatus.Update || (pr.Status == RowStatus.SelfUpdate && pr.Item != null)) it = pr.Item;
             else if (pr.Status == RowStatus.WebUpdate || (pr.Status == RowStatus.SelfUpdate && pr.Item == null)) webUrl = pr.WebUrl;
         }
         if (it == null && webUrl == null)
@@ -1248,7 +1250,7 @@ public sealed class MainForm : Form
 
     async Task UpdateItems(List<UpdateItem> items)
     {
-        items = items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed).ToList();
+        items = items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating).ToList();
         if (items.Count == 0) return;
         await _state.StartUpdatesAsync(items, AskClose);
     }
@@ -1289,7 +1291,7 @@ public sealed class MainForm : Form
         if (first.Item is { } fi)
         {
             var items = rowsSel.Where(r => r.Item != null).Select(r => r.Item!).ToList();
-            if (first.Status == RowStatus.Update)
+            if (first.Status is RowStatus.Update or RowStatus.SelfUpdate)
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
