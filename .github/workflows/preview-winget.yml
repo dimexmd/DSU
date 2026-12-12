@@ -1,0 +1,95 @@
+name: winget by name preview (temporary)
+# Temporary, only on branch winget-byname: removed before merging into main.
+on:
+  push:
+    branches: [winget-byname]
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build
+        run: dotnet publish src/DSU/DSU.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DsuVariant=lite -p:DsuBuild=check -o out
+      - name: winget 1.30 + WinSCP 6.7.1 for all users
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          try { Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser -AllowClobber; Repair-WinGetPackageManager -Version 1.30.320 -Force -AllUsers -ErrorAction Stop } catch { "repair: $_" }
+          winget --version
+          $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
+          winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope machine --silent @c | Select-Object -Last 1
+          "--- full list, WinSCP row"; winget list @('--accept-source-agreements','--disable-interactivity') | Select-String WinSCP
+          "--- upgrade, WinSCP row"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Select-String WinSCP
+          "--- list --name WinSCP"; winget list --name WinSCP --disable-interactivity
+      - name: DSU check and screenshot
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+            [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+            [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+            [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+            [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+            [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int op);
+            public static IntPtr Grab(int w, int h) { IntPtr src = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(src), bmp = CreateCompatibleBitmap(src, w, h);
+              IntPtr old = SelectObject(mem, bmp); BitBlt(mem, 0, 0, w, h, src, 0, 0, 0x00CC0020 | 0x40000000); SelectObject(mem, old); DeleteDC(mem); ReleaseDC(IntPtr.Zero, src); return bmp; }
+          }
+          "@
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          New-Item -ItemType Directory out/DSU-data, shots -Force | Out-Null
+          @{ WindowBounds = @(0, 0, $b.Width, ($b.Height - 40)); NavWidth = 190; ColumnWidths = @{ Programs = @(195, 70, 75, 150, 130, 100, 30) } } | ConvertTo-Json -Depth 4 | Set-Content out/DSU-data/settings.json
+          function Shot($name) { $img = [System.Drawing.Image]::FromHbitmap([W]::Grab($b.Width, $b.Height)); $img.Save("$PWD/shots/$name.png"); $img.Dispose() }
+          $p = Start-Process out/DSU.exe -PassThru
+          for ($i = 0; $i -lt 80; $i++) { Start-Sleep 5; if ((Get-Content out/DSU-data/settings.json -Raw) -match '"LastCheck":\s*"\d') { "check finished after $(5 * ($i + 1)) s"; break } }
+          Start-Sleep 5
+          $c = Get-Content out/DSU-data/cache.json -Raw | ConvertFrom-Json
+          "--- WinSCP in DSU"
+          $c.Items | Where-Object Name -match 'WinSCP' | Format-List Name, Id, Source, Current, Available, State | Out-String -Width 200
+          $c.Apps | Where-Object Name -match 'WinSCP' | Format-List Name, Version, Recognized, Scope | Out-String -Width 200
+          "--- saved winget answers: " + ((Get-ChildItem out/DSU-data -Filter 'winget-*.txt' | ForEach-Object { "$($_.Name) $($_.Length) B" }) -join ', ')
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)))
+          $edit = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+          $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("winscp")
+          Start-Sleep 2; Shot "1-winscp"
+          Stop-Process -Id $p.Id -Force
+      - name: DSU worker - update WinSCP through winget
+        shell: pwsh
+        run: |
+          ./check/run-job.ps1 -Exe out/DSU.exe -Id WinSCP.WinSCP
+          winget list --name WinSCP --disable-interactivity
+      - name: DSU check after the update
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          '' | Out-Null
+          (Get-Content out/DSU-data/settings.json -Raw) -replace '"LastCheck":\s*"[^"]*",?', '' | Set-Content out/DSU-data/settings.json
+          $p = Start-Process out/DSU.exe -PassThru
+          for ($i = 0; $i -lt 80; $i++) { Start-Sleep 5; if ((Get-Content out/DSU-data/settings.json -Raw) -match '"LastCheck":\s*"\d') { break } }
+          Start-Sleep 8
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)))
+          $edit = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+          $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("winscp")
+          Start-Sleep 2
+          $bmp = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
+          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $bmp.Save("$PWD/shots/2-winscp-posle.png"); $g.Dispose(); $bmp.Dispose()
+          Stop-Process -Id $p.Id -Force
+      - name: Save screenshots to branch preview-shots-winget
+        if: always()
+        shell: pwsh
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan preview-shots-winget
+          git rm -rfq --cached .
+          git add -f shots/*.png
+          git commit -qm "winget by name screenshots ${{ github.run_number }}"
+          git push -f origin preview-shots-winget

@@ -111,6 +111,7 @@ public static class Winget
     public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct)
     {
         var (_, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        SaveLast("winget-upgrade.txt", output);
         return ParseTable(output).Where(e => e.Id.Length > 0 && e.Available.Length > 0).ToList();
     }
 
@@ -125,7 +126,15 @@ public static class Winget
     public static async Task<List<WingetEntry>> GetListAsync(CancellationToken ct)
     {
         var (_, output) = await RunAsync($"list {Common}", TimeSpan.FromMinutes(5), ct);
+        SaveLast("winget-list.txt", output);
         return ParseTable(output);
+    }
+
+    /// <summary>Keeps winget's answer from the last check in the data folder (one small file, overwritten each time),
+    /// so a program DSU missed can be looked up there.</summary>
+    static void SaveLast(string file, string output)
+    {
+        try { File.WriteAllText(Path.Combine(Settings.DataDir, file), output); } catch { }
     }
 
     /// <summary>Full package ids (the table view cuts long ids with "…").</summary>

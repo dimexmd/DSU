@@ -66,6 +66,7 @@ public static class Classifier
         "Microsoft OneDrive", "Bitdefender", "Kaspersky", "ESET", "Avast", "AVG", "Malwarebytes",
         "Steam", "Epic Games Launcher", "Discord", "Spotify", "Telegram", "Viber", "Zoom", "Opera", "Brave",
         "Claude", "Yandex", "Яндекс",
+        "Rockstar Games", // SDK and Social Club: Rockstar Games Launcher updates them itself
     };
 
     static readonly string[] GameFolders =
