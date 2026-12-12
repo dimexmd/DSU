@@ -1,0 +1,16 @@
+name: probe
+on: push
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference='Continue'
+          winget source update | Out-Null
+          foreach ($id in 'TeamViewer.TeamViewer','WinSCP.WinSCP') { "=== winget show $id"; winget show --id $id -e --accept-source-agreements --disable-interactivity | Select-Object -First 12 }
+          "=== winget search rockstar"; winget search rockstar --accept-source-agreements --disable-interactivity
+          "=== winget search teamviewer"; winget search teamviewer --disable-interactivity
+          foreach ($p in 'teamviewer','winscp','rockstar') { "=== choco search $p"; choco search $p --limit-output }
+          "=== chocolatey.org api"
+          foreach ($q in 'TeamViewer','WinSCP','Rockstar Games SDK') { $u="https://community.chocolatey.org/api/v2/Search()?searchTerm='$([uri]::EscapeDataString($q))'&targetFramework=''&includePrerelease=false&`$filter=IsLatestVersion&`$top=5"; try { $x=[xml](Invoke-WebRequest $u -UseBasicParsing).Content; "-- $q"; $x.feed.entry | % { $_.title.'#text' + ' ' + $_.properties.Version } } catch { "ERR $q $_" } }
