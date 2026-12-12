@@ -22,6 +22,10 @@ jobs:
           winget --version
           $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
           winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope machine --silent @c | Select-Object -Last 1
+          # as on DIMEX's PC: machine install whose name still carries the version ("WinSCP 6.7.1")
+          $k = Get-ChildItem HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall | Where-Object PSChildName -eq 'winscp3_is1' | Select-Object -First 1
+          "ARP key: $($k.Name)"
+          Set-ItemProperty -Path $k.PSPath -Name DisplayName -Value 'WinSCP 6.7.1'
           "--- full list, WinSCP row"; winget list @('--accept-source-agreements','--disable-interactivity') | Select-String WinSCP
           "--- upgrade, WinSCP row"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Select-String WinSCP
           "--- list --name WinSCP"; winget list --name WinSCP --disable-interactivity
