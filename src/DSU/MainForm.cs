@@ -475,7 +475,7 @@ public sealed class MainForm : Form
                 UpdateUpdateAllButton();
                 return;
             }
-            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate, WebUrl: { } site } && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate or RowStatus.SelfUpdate, Item: null, WebUrl: { } site } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
                 SelfUpdate.OpenUrl(site);
@@ -666,7 +666,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         _rows = _state.BuildRows();
-        int upd = _rows.Count(r => r.Status is RowStatus.Update or RowStatus.WebUpdate);
+        int upd = _rows.Count(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate);
         int unk = _rows.Count(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned);
         int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
         SetNav(View.Programs, "nav_programs", upd);
@@ -680,7 +680,7 @@ public sealed class MainForm : Form
             searching ? $"{_rows.Count(r => inTab(r) && M(r))}/{total}" : total.ToString();
         _filterButtons[Filter.All].Text = Loc.F("flt_all", N(_rows.Count - ign,
             r => r.Status != RowStatus.Ignored && !_hiddenStatuses.Contains(r.Status)));
-        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", N(upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate));
+        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", N(upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate));
         _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", N(unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned));
         _filterButtons[Filter.Ignored].Text = Loc.F("flt_ignored", N(ign, r => r.Status == RowStatus.Ignored));
 
@@ -732,7 +732,7 @@ public sealed class MainForm : Form
 
     static readonly (RowStatus st, string key)[] StatusChoices =
     {
-        (RowStatus.Update, "rs_update"), (RowStatus.WebUpdate, "rs_web"), (RowStatus.Latest, "rs_latest"),
+        (RowStatus.Update, "rs_update"), (RowStatus.WebUpdate, "rs_web"), (RowStatus.SelfUpdate, "rs_self_new"), (RowStatus.Latest, "rs_latest"),
         (RowStatus.Unknown, "rs_unknown"), (RowStatus.Abandoned, "rs_abandoned"), (RowStatus.SelfUpdating, "rs_self"),
         (RowStatus.Store, "rs_store"), (RowStatus.Game, "rs_game"), (RowStatus.Component, "rs_component"),
         (RowStatus.Ignored, "rs_ignored"),
@@ -752,7 +752,7 @@ public sealed class MainForm : Form
         var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
         IEnumerable<ProgramRow> tab = _filter switch
         {
-            Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate),
+            Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
             Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
             Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
             _ => _rows.Where(r => r.Status != RowStatus.Ignored),
@@ -987,7 +987,7 @@ public sealed class MainForm : Form
             case View.Programs:
                 IEnumerable<ProgramRow> list = _filter switch
                 {
-                    Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate),
+                    Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
                     Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
@@ -1110,6 +1110,7 @@ public sealed class MainForm : Form
             RowStatus.WebUpdate => ("↑ " + Loc.T(r.Major ? "rs_web_major" : "rs_web"), Red, false),
             RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),
             RowStatus.Abandoned => ("⚠ " + Loc.T("rs_abandoned"), Orange, false),
+            RowStatus.SelfUpdate => ("↑ " + Loc.T("rs_self_new"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Store => (Loc.T("rs_store"), Gray, true),
@@ -1181,7 +1182,7 @@ public sealed class MainForm : Form
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
         {
             if (pr.Status == RowStatus.Update) it = pr.Item;
-            else if (pr.Status == RowStatus.WebUpdate) webUrl = pr.WebUrl;
+            else if (pr.Status == RowStatus.WebUpdate || (pr.Status == RowStatus.SelfUpdate && pr.Item == null)) webUrl = pr.WebUrl;
         }
         if (it == null && webUrl == null)
         {
@@ -1292,7 +1293,7 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
-            if (first.Status == RowStatus.Update || fi.Skipped)
+            if (first.Status is RowStatus.Update or RowStatus.SelfUpdate || fi.Skipped)
                 _menu.Items.Add(Loc.F(fi.Skipped ? "menu_unskip" : "menu_skip", fi.Available), null,
                     (_, _) => { foreach (var i in items) _state.SetSkipped(i, !fi.Skipped); });
             _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));

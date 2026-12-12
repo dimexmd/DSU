@@ -77,6 +77,7 @@ public static class Loc
                           "DSU nu instalează driverul. „Site” deschide pagina oficială a driverului cu lista modificărilor, „Descarcă driverul” — instalatorul oficial NVIDIA. " +
                           "Porniți-l singur: în instalator puteți alege instalarea personalizată sau curată."),
         ["card_note"] = ("Примечание", "Notă"),
+        ["chk_byname"] = ("Ищу в winget по названию программы, которые он не узнал", "Caut în winget după nume programele pe care nu le-a recunoscut"),
         ["chk_custom"] = ("Проверяю ваши источники (GitHub, сайты)", "Verific sursele dvs. (GitHub, site-uri)"),
         ["set_bundles"] = ("Наборы программ", "Seturi de programe"),
         ["set_bundles_hint"] = ("Сохраните список программ в файл и установите их на другом компьютере или после переустановки Windows.",
@@ -129,6 +130,7 @@ public static class Loc
         ["rs_latest"] = ("Последняя версия", "Ultima versiune"),
         ["rs_unknown"] = ("Не опознана", "Neidentificat"),
         ["rs_self"] = ("Обновляется сама", "Se actualizează singur"),
+        ["rs_self_new"] = ("Обновится сама", "Se va actualiza singur"),
         ["rs_game"] = ("Игра — обновляет Steam / лаунчер", "Joc — actualizat de Steam / launcher"),
         ["rs_component"] = ("Компонент / драйвер", "Componentă / driver"),
         ["rs_store"] = ("Обновляет Microsoft Store", "Actualizat de Microsoft Store"),
