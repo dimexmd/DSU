@@ -7,10 +7,10 @@ jobs:
       - shell: pwsh
         run: |
           $ErrorActionPreference='Continue'
-          winget source update | Out-Null
-          foreach ($id in 'TeamViewer.TeamViewer','WinSCP.WinSCP') { "=== winget show $id"; winget show --id $id -e --accept-source-agreements --disable-interactivity | Select-Object -First 12 }
-          "=== winget search rockstar"; winget search rockstar --accept-source-agreements --disable-interactivity
-          "=== winget search teamviewer"; winget search teamviewer --disable-interactivity
-          foreach ($p in 'teamviewer','winscp','rockstar') { "=== choco search $p"; choco search $p --limit-output }
-          "=== chocolatey.org api"
-          foreach ($q in 'TeamViewer','WinSCP','Rockstar Games SDK') { $u="https://community.chocolatey.org/api/v2/Search()?searchTerm='$([uri]::EscapeDataString($q))'&targetFramework=''&includePrerelease=false&`$filter=IsLatestVersion&`$top=5"; try { $x=[xml](Invoke-WebRequest $u -UseBasicParsing).Content; "-- $q"; $x.feed.entry | % { $_.title.'#text' + ' ' + $_.properties.Version } } catch { "ERR $q $_" } }
+          $c='--accept-source-agreements','--accept-package-agreements','--disable-interactivity'
+          "=== install TeamViewer 15.84.7"; winget install --id TeamViewer.TeamViewer -e --version 15.84.7 --silent @c | Select-Object -Last 3
+          "=== install WinSCP 6.7.1 (user)"; winget install --id WinSCP.WinSCP -e --version 6.7.1 --scope user --silent @c | Select-Object -Last 3
+          "=== winget list teamviewer"; winget list teamviewer --disable-interactivity
+          "=== winget list winscp"; winget list winscp --disable-interactivity
+          "=== winget upgrade (full)"; winget upgrade --include-unknown --accept-source-agreements --disable-interactivity
+          "=== ARP"; Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*,HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | ? { $_.DisplayName -match 'TeamViewer|WinSCP' } | % { "$($_.PSChildName) | $($_.DisplayName) | $($_.DisplayVersion) | $($_.Publisher)" }
