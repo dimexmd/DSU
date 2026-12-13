@@ -94,7 +94,7 @@ public sealed class ProgramCard : Form
             if (chocoId != null && Choco.FindExe() != null)
             {
                 var info = await Choco.InfoAsync(chocoId);
-                if (!IsDisposed) _details.Text = _history + info.Length > 0 ? info : Loc.T("card_no_details");
+                if (!IsDisposed) _details.Text = _history + (info.Length > 0 ? info : Loc.T("card_no_details"));
                 return;
             }
             if (id == null && r.Status == RowStatus.Latest && r.SourceText == null && r.App != null)
@@ -106,7 +106,7 @@ public sealed class ProgramCard : Form
                 return;
             }
             var text = await Winget.ShowAsync(id);
-            if (!IsDisposed) _details.Text = _history + text.Length > 0 ? text : Loc.T("card_no_details");
+            if (!IsDisposed) _details.Text = _history + (text.Length > 0 ? text : Loc.T("card_no_details"));
         }
         catch
         {
