@@ -10,9 +10,12 @@ public sealed class ProgramCard : Form
     };
 
     public bool UpdateRequested { get; private set; }
+    /// <summary>"История обновлений" block shown above the description.</summary>
+    string _history = "";
 
-    public ProgramCard(ProgramRow r, Image? icon, string statusText, bool canUpdate)
+    public ProgramCard(ProgramRow r, Image? icon, string statusText, bool canUpdate, string history = "")
     {
+        _history = history;
         Text = r.Name;
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterParent;
@@ -66,7 +69,7 @@ public sealed class ProgramCard : Form
         if (r.DownloadUrl is { } dl) B(Loc.T("btn_nv_download"), () => SelfUpdate.OpenUrl(dl));
         if (canUpdate) B(Loc.T("menu_update"), () => { UpdateRequested = true; Close(); });
 
-        _details.Text = Loc.T("card_loading");
+        _details.Text = _history + Loc.T("card_loading");
         Controls.Add(_details);
         Controls.Add(buttons);
         Controls.Add(grid);
@@ -81,7 +84,7 @@ public sealed class ProgramCard : Form
         string? id = r.Item?.Id;
         if (r.SourceText == AppState.NvidiaSource)
         {
-            _details.Text = Loc.T("nv_details");
+            _details.Text = _history + Loc.T("nv_details");
             return;
         }
         try
@@ -91,7 +94,7 @@ public sealed class ProgramCard : Form
             if (chocoId != null && Choco.FindExe() != null)
             {
                 var info = await Choco.InfoAsync(chocoId);
-                if (!IsDisposed) _details.Text = info.Length > 0 ? info : Loc.T("card_no_details");
+                if (!IsDisposed) _details.Text = _history + info.Length > 0 ? info : Loc.T("card_no_details");
                 return;
             }
             if (id == null && r.Status == RowStatus.Latest && r.SourceText == null && r.App != null)
@@ -99,15 +102,15 @@ public sealed class ProgramCard : Form
                     .FirstOrDefault(x => Scanner.SameApp(x.Name, r.Name) && x.Source.Length > 0)?.Id;
             if (id == null)
             {
-                _details.Text = Loc.T("card_no_details");
+                _details.Text = _history + Loc.T("card_no_details");
                 return;
             }
             var text = await Winget.ShowAsync(id);
-            if (!IsDisposed) _details.Text = text.Length > 0 ? text : Loc.T("card_no_details");
+            if (!IsDisposed) _details.Text = _history + text.Length > 0 ? text : Loc.T("card_no_details");
         }
         catch
         {
-            if (!IsDisposed) _details.Text = Loc.T("card_no_details");
+            if (!IsDisposed) _details.Text = _history + Loc.T("card_no_details");
         }
     }
 }

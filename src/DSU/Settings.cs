@@ -22,7 +22,7 @@ public sealed class Settings
     public Dictionary<string, int[]> ColumnWidths { get; set; } = new();
     public bool CheckSelfUpdate { get; set; } = true;
     /// <summary>Also take test builds (GitHub pre-releases) when DSU updates itself.</summary>
-    public bool TestBuilds { get; set; } = true;
+    public bool TestBuilds { get; set; } = false;
     /// <summary>winget's main catalog.</summary>
     public bool SourceWinget { get; set; } = true;
     /// <summary>Microsoft Store apps (also through winget).</summary>
@@ -35,6 +35,8 @@ public sealed class Settings
     public Dictionary<string, string> SourceChoice { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Check the NVIDIA video driver on NVIDIA's site (only when an NVIDIA card is present).</summary>
     public bool SourceNvidia { get; set; } = true;
+    /// <summary>Driver updates offered by Windows Update.</summary>
+    public bool SourceWinUpdate { get; set; } = true;
     /// <summary>Studio driver instead of Game Ready.</summary>
     public bool NvidiaStudio { get; set; }
     public List<string> PortableFolders { get; set; } = new();

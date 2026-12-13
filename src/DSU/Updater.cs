@@ -43,6 +43,17 @@ public static class Updater
             ct.ThrowIfCancellationRequested();
             report(new JobEvent { Id = it.Id, State = UpdState.Running });
 
+            if (it.Source == WinUpdate.Src)
+            {
+                // Windows Update driver: its own download + install, no winget involved
+                report(new JobEvent { Id = it.Id, State = UpdState.Running, Phase = "install", Percent = -1 });
+                (bool ok, bool reboot, string wwhat) r;
+                try { r = await Task.Run(() => WinUpdate.Install(it.Id), ct); }
+                catch (Exception ex) { r = (false, false, "x_wu_fail"); _ = ex; }
+                report(new JobEvent { Id = it.Id, State = r.ok ? UpdState.Done : UpdState.Failed, What = r.wwhat });
+                continue;
+            }
+
             bool waitedForBusy = false;
             var opts = it.Options;
             bool install = it.Install;

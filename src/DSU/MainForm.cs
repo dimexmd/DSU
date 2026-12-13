@@ -148,6 +148,48 @@ public sealed class MainForm : Form
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    /// <summary>F5 check · Ctrl+F search · Ctrl+U update ticked · Enter card · Delete ignore / un-ignore · Esc clear search.</summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        bool busy = _state.Checking || _state.JobRunning;
+        switch (keyData)
+        {
+            case Keys.F5:
+                if (!busy) _ = _tray.RunCheck();
+                return true;
+            case Keys.Control | Keys.F:
+                if (_view != View.Programs) ShowView(View.Programs);
+                _search.Focus();
+                _search.SelectAll();
+                return true;
+            case Keys.Control | Keys.U:
+                if (!busy && _view == View.Programs && _btnUpdateAll.Enabled) _btnUpdateAll.PerformClick();
+                return true;
+            case Keys.Enter when _list.Focused && _view == View.Programs:
+                _ = OpenCard();
+                return true;
+            case Keys.Delete when _list.Focused && _view == View.Programs:
+                ToggleIgnoreSelected();
+                return true;
+            case Keys.Escape when _search.TextLength > 0 && !_search.Focused:
+                _search.Clear();
+                return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    void ToggleIgnoreSelected()
+    {
+        var rows = SelectedRows();
+        if (rows.Count == 0) return;
+        bool unignore = rows[0].Status == RowStatus.Ignored;
+        foreach (var r in rows)
+        {
+            if (r.Item != null) _state.SetIgnored(r.Item, !unignore);
+            else if (r.App != null) _state.SetAppIgnored(new[] { r.App }, !unignore);
+        }
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_SYSCOMMAND && ((int)m.WParam & 0xFFF0) == SC_MINIMIZE && CursorOnMinimizeButton())
@@ -425,14 +467,7 @@ public sealed class MainForm : Form
         _list.DoubleClick += async (_, _) =>
         {
             if (_view == View.Log) { ShowJournalDetail(); return; }
-            if (_view != View.Programs || SelectedRows() is not { Count: 1 } one) return;
-            var r = one[0];
-            var (status, _, _) = StatusOf(r);
-            Image? img = r.IconKey != null && _state.IconsByKey.TryGetValue(r.IconKey, out var b) ? b : null;
-            bool can = Checkable(r) && !_state.JobRunning && !_state.Checking;
-            using var card = new ProgramCard(r, img, status, can);
-            card.ShowDialog(this);
-            if (card.UpdateRequested && r.Item != null) await UpdateItems(new List<UpdateItem> { r.Item });
+            await OpenCard();
         };
         _list.ColumnWidthChanged += OnColumnWidthChanged;
         _list.ColumnClick += (_, e) =>
@@ -1352,6 +1387,14 @@ public sealed class MainForm : Form
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         if (rowsSel.Count == 1)
             _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(first)).Enabled = !busy;
+        else
+            _menu.Items.Add(Loc.F("menu_check_many", rowsSel.Count), null, async (_, _) => await CheckMany(rowsSel)).Enabled = !busy;
+        var removable = rowsSel.Where(x => x.App != null && Uninstaller.CanUninstall(x.App)).Select(x => x.App!).ToList();
+        if (rowsSel.Count > 1 && removable.Count > 1)
+        {
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(Loc.F("menu_uninstall_many", removable.Count), null, async (_, _) => await UninstallMany(removable)).Enabled = !busy;
+        }
         var a0 = first.App;
         if (a0 != null && _state.Settings.Mappings.TryGetValue(a0.Name, out var mappedId))
             _menu.Items.Add(Loc.F("menu_unmap", mappedId), null, async (_, _) =>
@@ -1359,7 +1402,7 @@ public sealed class MainForm : Form
                 _state.SetMapping(a0, null);
                 await _tray.RunCheck();
             }).Enabled = !busy;
-        if (a0 != null && Uninstaller.CanUninstall(a0))
+        if (a0 != null && rowsSel.Count == 1 && Uninstaller.CanUninstall(a0))
         {
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(Loc.T("menu_uninstall"), null, async (_, _) => await UninstallApp(a0)).Enabled = !busy;
@@ -1384,6 +1427,71 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Runs the program's own uninstaller, then refreshes the list.</summary>
+    /// <summary>Program card for the selected row (double-click or Enter), with its update history.</summary>
+    async Task OpenCard()
+    {
+        if (_view != View.Programs || SelectedRows() is not { Count: 1 } one) return;
+        var r = one[0];
+        var (status, _, _) = StatusOf(r);
+        Image? img = r.IconKey != null && _state.IconsByKey.TryGetValue(r.IconKey, out var b) ? b : null;
+        bool can = Checkable(r) && !_state.JobRunning && !_state.Checking;
+        var names = new[] { r.Name, r.Item?.Name ?? "" }.Where(n => n.Length > 0).ToList();
+        var past = Journal.Load()
+            .Where(j => names.Any(n => j.Name.Equals(n, StringComparison.OrdinalIgnoreCase) || Scanner.SameApp(j.Name, n)))
+            .Take(15).ToList();
+        var history = "";
+        if (past.Count > 0)
+        {
+            var sb = new System.Text.StringBuilder(Loc.T("card_history") + "\r\n");
+            foreach (var j in past)
+            {
+                var ver = j.From.Length > 0 || j.To.Length > 0 ? $"{(j.From.Length > 0 ? j.From : "?")} → {j.To}   " : "";
+                sb.Append($"  {j.Time:dd.MM.yyyy HH:mm}   {ver}{Loc.T(j.Ok ? "res_ok" : "res_fail")}   ({j.Method})\r\n");
+            }
+            history = sb + "\r\n";
+        }
+        using var card = new ProgramCard(r, img, status, can, history);
+        card.ShowDialog(this);
+        if (card.UpdateRequested && r.Item != null) await UpdateItems(new List<UpdateItem> { r.Item });
+    }
+
+    /// <summary>Uninstalls several selected programs one after another.</summary>
+    async Task UninstallMany(List<InstalledApp> apps)
+    {
+        var r = MessageBox.Show(this, Loc.F("uninstall_many_ask", apps.Count, string.Join("\n", apps.Take(15).Select(a => "• " + a.Name))),
+            Loc.T("app_title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (r != DialogResult.Yes) return;
+        foreach (var app in apps)
+        {
+            try
+            {
+                using var p = Uninstaller.Start(app);
+                if (p != null) await p.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(30));
+            }
+            catch { }
+        }
+        await Task.Delay(3000);
+        if (await _state.QuickRescanAsync(force: true)) await _tray.RunCheck();
+    }
+
+    /// <summary>"Проверить обновление" for several selected programs, one by one.</summary>
+    async Task CheckMany(List<ProgramRow> rows)
+    {
+        UseWaitCursor = true;
+        int found = 0;
+        try
+        {
+            foreach (var r in rows)
+            {
+                _sub.Text = Loc.F("one_checking", r.Name);
+                var (text, f) = await _state.CheckOneAsync(r);
+                if (f && text.Length > 0) found++;
+            }
+        }
+        finally { UseWaitCursor = false; RefreshAll(); }
+        ShowNotice(rows[0], Loc.F("many_checked", rows.Count, found), found > 0);
+    }
+
     async Task UninstallApp(InstalledApp app)
     {
         var r = MessageBox.Show(this, Loc.F("uninstall_ask", app.Name), Loc.T("app_title"),
@@ -1586,6 +1694,7 @@ public sealed class MainForm : Form
                 });
         }
         p.Controls.Add(Check("src_web", s.SourceWeb, v => { s.SourceWeb = v; srcNote!.Visible = true; }));
+        p.Controls.Add(Check("src_wu", s.SourceWinUpdate, v => { s.SourceWinUpdate = v; srcNote!.Visible = true; }));
         var nvStudio = Check("src_nvidia_studio", s.NvidiaStudio, v => { s.NvidiaStudio = v; srcNote!.Visible = true; });
         nvStudio.Margin = new Padding(24, 6, 0, 0);
         nvStudio.Enabled = s.SourceNvidia;

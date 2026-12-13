@@ -13,6 +13,9 @@ public sealed class JournalEntry
     public bool Ok { get; set; }
     /// <summary>Failed updates: winget command and its last output lines.</summary>
     public string Detail { get; set; } = "";
+    /// <summary>Version before and after the update (for the program card's history).</summary>
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
 }
 
 /// <summary>Update log: one JSON line per finished update, newest shown first.</summary>

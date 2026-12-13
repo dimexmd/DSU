@@ -44,6 +44,8 @@ public sealed class AppState
     /// <summary>What the running check is doing now (Loc key), for the overlay.</summary>
     public string CheckStage { get; private set; } = "";
     public event Action? StageChanged;
+    List<WinUpdate.Driver>? _wuDrivers;
+    DateTime _wuChecked;
     void Stage(string key) { CheckStage = key; StageChanged?.Invoke(); }
     /// <summary>Download/install progress of the current item (doesn't rebuild the lists).</summary>
     public event Action? ProgressChanged;
@@ -800,6 +802,7 @@ public sealed class AppState
             if (chocoHere)
             {
                 foreach (var it in items)
+                    if (it.Source != WinUpdate.Src)
                     it.IconKey ??= apps.FirstOrDefault(a => Scanner.SameApp(a.Name, it.Name))?.Key;
                 MergeChoco(items, await ChocoItemsAsync(apps, prev, ct), apps);
             }
@@ -842,6 +845,38 @@ public sealed class AppState
             {
                 Stage("chk_custom");
                 foreach (var a in custom) await RefreshCustom(a);
+            }
+
+            // Drivers from Windows Update (Realtek, Intel, chipset…); the search can take a while
+            if (Settings.SourceWinUpdate)
+            {
+                Stage("chk_wu");
+                try
+                {
+                    // the Windows Update search is heavy: at most every 12 hours, the rest from memory
+                    if (_wuDrivers == null || DateTime.Now - _wuChecked > TimeSpan.FromHours(12))
+                    {
+                        var search = Task.Run(WinUpdate.SearchDrivers);
+                        if (await Task.WhenAny(search, Task.Delay(TimeSpan.FromMinutes(3))) == search)
+                        {
+                            _wuDrivers = search.Result;
+                            _wuChecked = DateTime.Now;
+                        }
+                    }
+                    if (_wuDrivers != null)
+                        foreach (var d in _wuDrivers)
+                        {
+                            if (items.Any(i => Cmp.Equals(i.Id, d.Id))) continue;
+                            var wi = new UpdateItem
+                            {
+                                Name = d.Title, Id = d.Id, Current = "", Available = d.Version, Source = WinUpdate.Src,
+                                State = UpdState.Available, Ignored = Settings.Ignored.Contains(d.Id, Cmp),
+                            };
+                            if (prev.TryGetValue(d.Id, out var pw) && pw.State == UpdState.Failed) { wi.State = UpdState.Failed; wi.Note = pw.Note; }
+                            items.Add(wi);
+                        }
+                }
+                catch { } // Windows Update unavailable (service off, policy): skip quietly
             }
 
             Stage("chk_icons");
@@ -1077,7 +1112,9 @@ public sealed class AppState
         {
             Time = DateTime.Now,
             Name = it.Name,
-            Method = it.Source == Choco.Src ? Choco.Display : "winget",
+            Method = it.Source == Choco.Src ? Choco.Display : it.Source == WinUpdate.Src ? WinUpdate.Src : "winget",
+            From = it.Current,
+            To = it.Available,
             What = what,
             Arg = arg,
             Ok = state == UpdState.Done,
@@ -1097,6 +1134,7 @@ public sealed class AppState
         try { if (_progressFile != null) File.Delete(_progressFile); } catch { }
         _jobFile = _progressFile = null;
         var finished = _jobItems ?? new List<UpdateItem>();
+        if (finished.Any(i => i.Source == WinUpdate.Src && i.State == UpdState.Done)) _wuDrivers = null;
         _jobItems = null;
         JobFinished?.Invoke(
             finished.Where(i => i.State == UpdState.Done).ToList(),
