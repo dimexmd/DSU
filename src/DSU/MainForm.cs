@@ -425,11 +425,15 @@ public sealed class MainForm : Form
         _hdrIcon.Size = new Size(36, 36);
         _hdrIcon.Location = new Point(0, 6);
         _title.Font = new Font("Segoe UI Semibold", 17f);
-        _title.AutoSize = true;
+        _title.AutoSize = false;
+        _title.AutoEllipsis = true;
         _title.Location = new Point(44, 0);
-        _sub.AutoSize = true;
+        _title.Size = new Size(400, 38);
+        _sub.AutoSize = false;
+        _sub.AutoEllipsis = true;
         _sub.ForeColor = Muted;
         _sub.Location = new Point(46, 38);
+        _sub.Size = new Size(400, 20);
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
@@ -507,6 +511,20 @@ public sealed class MainForm : Form
         buttons.Controls.Add(_btnCheck);
         buttons.Controls.Add(_searchBox);
         header.Controls.Add(buttons);
+        // the title takes the room left of the buttons; the search box gets narrower first
+        void FitHeader()
+        {
+            int full = LogicalToDeviceUnits(230), min = LogicalToDeviceUnits(120);
+            int others = _btnCheck.Visible ? _btnCheck.Width + _btnUpdateAll.Width + LogicalToDeviceUnits(16) : _btnUpdateAll.Width + LogicalToDeviceUnits(8);
+            int wantTitle = LogicalToDeviceUnits(330);
+            int sw = Math.Clamp(header.Width - others - wantTitle, min, full);
+            if (_searchBox.Width != sw) _searchBox.Width = sw;
+            int room = Math.Max(0, buttons.Left - _title.Left - LogicalToDeviceUnits(10));
+            _title.Width = room;
+            _sub.Width = Math.Max(0, buttons.Left - _sub.Left - LogicalToDeviceUnits(10));
+        }
+        header.Resize += (_, _) => FitHeader();
+        buttons.SizeChanged += (_, _) => FitHeader();
         header.Controls.Add(_hdrIcon);
         header.Controls.Add(_title);
         header.Controls.Add(_sub);
@@ -515,12 +533,13 @@ public sealed class MainForm : Form
         _toolbar.Dock = DockStyle.Top;
         _toolbar.Height = 78;
         _search.TextChanged += (_, _) => RefreshAll();   // card counts follow the search too
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
-        for (int i = 0; i < 4; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
+        for (int i = 0; i < 5; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         var pal = Theme.P;
         var defs = new (Filter f, string glyph, Color fg, Color bg)[]
         {
+            (Filter.All, "grid", pal.Text, Theme.IsDark ? pal.Hover : pal.Bg),
             (Filter.Updates, "down", pal.Accent, pal.AccentSoft),
             (Filter.Latest, "check", pal.Green, pal.GreenBg),
             (Filter.Unknown, "question", pal.Accent, pal.AccentSoft),
@@ -532,12 +551,12 @@ public sealed class MainForm : Form
             var card = new StatCard
             {
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 0, i < 3 ? 12 : 0, 12),
+                Margin = new Padding(0, 0, i < defs.Length - 1 ? 10 : 0, 12),
                 Glyph = glyph, IconColor = fg, IconBack = bg,
             };
             card.Click += (_, _) =>
             {
-                _filter = _filter == f ? Filter.All : f;
+                _filter = f;
                 RefreshAll();
                 InvalidateHeader();
             };
@@ -702,33 +721,11 @@ public sealed class MainForm : Form
             using var pen = new Pen(Theme.P.Border);
             e.Graphics.DrawRectangle(pen, 0, 0, _statusBar.Width - 1, _statusBar.Height - 1);
         };
-        _sbIcon.Dock = DockStyle.Left;
-        _sbIcon.Width = 24;
-        _sbIcon.SizeMode = PictureBoxSizeMode.CenterImage;
-        _sbText.Dock = DockStyle.Left;
-        _sbText.AutoSize = true;
-        _sbText.TextAlign = ContentAlignment.MiddleLeft;
-        _sbText.ForeColor = Theme.P.Text;
-        _sbNext.Dock = DockStyle.Fill;
-        _sbNext.TextAlign = ContentAlignment.MiddleLeft;
-        _sbNext.AutoEllipsis = true;
-        _sbNext.ForeColor = Muted;
-        _sbClock.Dock = DockStyle.Right;
-        _sbClock.Width = 24;
-        _sbClock.SizeMode = PictureBoxSizeMode.CenterImage;
-        _sbClock.Image = Theme.Icon("clock", LogicalToDeviceUnits(16), Muted);
-        _sbAuto.Dock = DockStyle.Right;
-        _sbAuto.AutoSize = true;
-        _sbAuto.TextAlign = ContentAlignment.MiddleRight;
-        _sbAuto.ForeColor = Theme.P.Text;
-        _sbAuto.Cursor = Cursors.Hand;
-        _sbAuto.Click += (_, _) => ShowIntervalMenu();
-        _sbClock.Click += (_, _) => ShowIntervalMenu();
-        _statusBar.Controls.Add(_sbNext);
-        _statusBar.Controls.Add(_sbText);
-        _statusBar.Controls.Add(_sbIcon);
-        _statusBar.Controls.Add(_sbClock);
-        _statusBar.Controls.Add(_sbAuto);
+        _statusBar.Paint += (_, e) => DrawStatusBar(e.Graphics);
+        _statusBar.Resize += (_, _) => _statusBar.Invalidate();
+        _statusBar.MouseMove += (_, e) => _statusBar.Cursor = _sbAutoRect.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+        _statusBar.MouseClick += (_, e) => { if (_sbAutoRect.Contains(e.Location)) ShowIntervalMenu(); };
+        typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_statusBar, true);
         var statusGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
         // Dock: last added is placed first.
@@ -905,8 +902,8 @@ public sealed class MainForm : Form
             c.Caption = Loc.T(key);
             c.Active = _filter == f;
             c.Invalidate();
-            _tips.SetToolTip(c, Loc.T("card_tip"));
         }
+        Card(Filter.All, _rows.Count - ign, r => r.Status != RowStatus.Ignored, "card_all");
         Card(Filter.Updates, upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate, "card_updates");
         Card(Filter.Latest, latest, r => r.Status == RowStatus.Latest, "card_latest");
         Card(Filter.Unknown, unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned, "card_unknown");
@@ -1175,48 +1172,74 @@ public sealed class MainForm : Form
     }
 
     readonly Panel _statusBar = new();
-    readonly PictureBox _sbIcon = new();
-    readonly Label _sbText = new();
-    readonly Label _sbNext = new();
-    readonly PictureBox _sbClock = new();
-    readonly Label _sbAuto = new();
-    string _sbIconKey = "";
+    string _sbIconKind = "clock", _sbText = "", _sbNext = "", _sbAuto = "";
+    Color _sbColor;
+    Rectangle _sbAutoRect;
 
     void UpdateStatusBar()
     {
-        var p = Theme.P;
-        string icon, text, next = "";
-        Color color;
+        string next = "";
         if (_state.Checking)
         {
-            icon = "refresh"; color = Accent; text = Loc.T("sb_checking");
+            _sbIconKind = "refresh"; _sbColor = Accent; _sbText = Loc.T("sb_checking");
         }
         else
         {
-            if (_state.LastError != null) { icon = "close"; color = Red; text = Loc.T("sb_failed"); }
+            if (_state.LastError != null) { _sbIconKind = "close"; _sbColor = Red; _sbText = Loc.T("sb_failed"); }
             else if (_state.LastCheckDuration is { } d)
             {
-                icon = "check"; color = Green;
-                text = Loc.F("sb_done", $"{(int)d.TotalMinutes:00}:{d.Seconds:00}");
+                _sbIconKind = "check"; _sbColor = Green;
+                _sbText = Loc.F("sb_done", $"{(int)d.TotalMinutes:00}:{d.Seconds:00}");
             }
             else if (_state.Settings.LastCheck is { } t)
             {
-                icon = "check"; color = Green;
-                text = Loc.F("sb_last", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
+                _sbIconKind = "check"; _sbColor = Green;
+                _sbText = Loc.F("sb_last", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
             }
-            else { icon = "clock"; color = Muted; text = Loc.T("sb_never"); }
+            else { _sbIconKind = "clock"; _sbColor = Muted; _sbText = Loc.T("sb_never"); }
             if (_state.NextCheck is { } n)
                 next = "·  " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
         }
-        var key = icon + color.ToArgb();
-        if (key != _sbIconKey)
-        {
-            _sbIconKey = key;
-            _sbIcon.Image = Theme.Icon(icon, LogicalToDeviceUnits(16), color, 2.4f);
-        }
-        _sbText.Text = text + "  ";
-        _sbNext.Text = next;
-        _sbAuto.Text = Loc.T("sb_auto") + " " + IntervalText(_state.Settings.CheckIntervalHours) + "  ▾";
+        _sbNext = next;
+        _sbAuto = Loc.T("sb_auto") + " " + IntervalText(_state.Settings.CheckIntervalHours);
+        _statusBar.Invalidate();
+    }
+
+    /// <summary>One line, everything centered vertically: ✓ text · next ……… 🕒 Автопроверка: … ▾</summary>
+    void DrawStatusBar(Graphics g)
+    {
+        var p = Theme.P;
+        var bar = _statusBar.ClientRectangle;
+        using (var pen = new Pen(p.Border)) g.DrawRectangle(pen, 0, 0, bar.Width - 1, bar.Height - 1);
+        int pad = LogicalToDeviceUnits(12), gap = LogicalToDeviceUnits(8), ic = LogicalToDeviceUnits(16);
+        int cy = bar.Height / 2;
+        var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        var font = Font;
+
+        // right: clock + "Автопроверка: каждые 6 ч" + ▾ (clickable)
+        int arrowW = LogicalToDeviceUnits(9);
+        int autoW = TextRenderer.MeasureText(g, _sbAuto, font, Size.Empty, flags).Width;
+        int right = bar.Width - pad;
+        var arrow = new Rectangle(right - arrowW, cy - LogicalToDeviceUnits(2), arrowW, LogicalToDeviceUnits(5));
+        int autoX = arrow.X - gap - autoW;
+        int clockX = autoX - gap - ic;
+        _sbAutoRect = new Rectangle(clockX - 4, 0, right - clockX + 8, bar.Height);
+        Theme.Glyph(g, "clock", new Rectangle(clockX, cy - ic / 2, ic, ic), p.Muted, 2f);
+        TextRenderer.DrawText(g, _sbAuto, font, new Rectangle(autoX, 0, autoW + 2, bar.Height), p.Text, flags);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var b = new SolidBrush(p.Muted))
+            g.FillPolygon(b, new[] { new Point(arrow.Left, arrow.Top), new Point(arrow.Right, arrow.Top), new Point(arrow.Left + arrowW / 2, arrow.Bottom) });
+
+        // left: icon, text, "· следующая в …" (cut with … if the window is narrow)
+        int x = pad;
+        Theme.Glyph(g, _sbIconKind, new Rectangle(x, cy - ic / 2, ic, ic), _sbColor, 2.4f);
+        x += ic + gap;
+        int limit = clockX - gap * 2;
+        int tw = Math.Min(TextRenderer.MeasureText(g, _sbText, font, Size.Empty, flags).Width, Math.Max(0, limit - x));
+        TextRenderer.DrawText(g, _sbText, font, new Rectangle(x, 0, tw + 2, bar.Height), p.Text, flags | TextFormatFlags.EndEllipsis);
+        x += tw + gap;
+        if (_sbNext.Length > 0 && x < limit)
+            TextRenderer.DrawText(g, _sbNext, font, new Rectangle(x, 0, limit - x, bar.Height), p.Muted, flags | TextFormatFlags.EndEllipsis);
     }
 
     static string IntervalText(int h) => h switch
@@ -1247,7 +1270,7 @@ public sealed class MainForm : Form
             menu.Items.Add(it);
         }
         menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
-        menu.Show(_sbAuto, new Point(_sbAuto.Width, 0), ToolStripDropDownDirection.AboveLeft);
+        menu.Show(_statusBar, new Point(_sbAutoRect.Right, 0), ToolStripDropDownDirection.AboveLeft);
     }
 
     void SetNav(View v, string key, int? count)
@@ -2308,6 +2331,7 @@ public sealed class StatCard : Control
     public StatCard()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false);   // every click is a click
         Cursor = Cursors.Hand;
     }
 

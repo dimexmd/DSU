@@ -13,6 +13,7 @@ public static class Loc
     static readonly Dictionary<string, (string ru, string ro)> S = new()
     {
         ["app_title"] = ("DIMEX Software Updater", "DIMEX Software Updater"),
+        ["card_all"] = ("Все программы", "Toate programele"),
         ["card_updates"] = ("Есть обновления", "Cu actualizări"),
         ["card_latest"] = ("Последняя версия", "Ultima versiune"),
         ["card_unknown"] = ("Не опознаны", "Neidentificate"),
