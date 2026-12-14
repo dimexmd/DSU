@@ -31,7 +31,7 @@ internal sealed class SettingsToggle : CheckBox
 {
     public SettingsToggle()
     {
-        AutoSize = false; Size = new Size(38, 24); Margin = Padding.Empty;
+        AutoSize = false; Size = new Size(48, 28); Margin = Padding.Empty;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Cursor = Cursors.Hand;
     }
@@ -40,12 +40,12 @@ internal sealed class SettingsToggle : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics; g.Clear(Parent?.BackColor ?? Theme.P.Panel); g.SmoothingMode = SmoothingMode.AntiAlias;
-        float h = Height * .7f, y = (Height - h) / 2, w = Width - 4;
+        float h = Height * .82f, y = (Height - h) / 2, w = Width - 4;
         using var path = NavCapsule.Round(new RectangleF(2, y, w, h), h / 2);
         using var track = new SolidBrush(Checked && Enabled ? Theme.P.Accent : Theme.P.Gray.Blend(Theme.P.Panel, .48f));
         g.FillPath(track, path);
         using var knob = new SolidBrush(Color.White);
-        g.FillEllipse(knob, Checked ? 2 + w - h + 2 : 4, y + 2, h - 4, h - 4);
+        g.FillEllipse(knob, Checked ? 2 + w - h + 2 : 4, y + 3, h - 6, h - 6);
         if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
     }
 }
@@ -56,8 +56,8 @@ internal sealed class SettingsRow : Panel
     public SettingsRow(string text, Control input, string? hint)
     {
         this.input = input; DoubleBuffered = true; Margin = Padding.Empty; BackColor = Theme.P.Panel;
-        label = new Label { Text = text, ForeColor = Theme.P.Text, TextAlign = ContentAlignment.MiddleLeft };
-        detail = new Label { Text = hint ?? "", ForeColor = Theme.P.Muted, Font = new Font("Segoe UI", 8.5f), Visible = hint != null };
+        label = new Label { Text = text, ForeColor = Theme.P.Text, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 10f) };
+        detail = new Label { Text = hint ?? "", ForeColor = Theme.P.Muted, Font = new Font("Segoe UI", 9f), Visible = hint != null };
         input.AccessibleName = text;
         Controls.Add(label); Controls.Add(detail); Controls.Add(input);
         input.EnabledChanged += (_, _) => { label.ForeColor = input.Enabled ? Theme.P.Text : Theme.P.Muted; };
@@ -74,7 +74,7 @@ internal sealed class SettingsRow : Panel
         int lh = TextRenderer.MeasureText(label.Text, label.Font, new Size(lw, 1000), TextFormatFlags.WordBreak).Height;
         int dh = detail.Text.Length == 0 ? 0 : TextRenderer.MeasureText(detail.Text, detail.Font, new Size(lw, 1000), TextFormatFlags.WordBreak).Height;
         int ih = input is FlowLayoutPanel ? input.PreferredSize.Height : input.Height;
-        int h = Math.Max(36, (stack ? lh + dh + ih + 12 : Math.Max(lh + dh, ih) + 12));
+        int h = Math.Max(48, (stack ? lh + dh + ih + 20 : Math.Max(lh + dh, ih) + 20));
         if (Height != h) Height = h;
         int top = stack ? 4 : (h - lh - dh) / 2;
         label.SetBounds(0, top, lw, lh); detail.SetBounds(0, top + lh, lw, dh);
@@ -84,5 +84,55 @@ internal sealed class SettingsRow : Panel
     {
         base.OnPaint(e); using var pen = new Pen(Theme.P.Border.Blend(Theme.P.Panel, .55f));
         e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+    }
+}
+
+internal sealed class SettingsButton : Button
+{
+    public SettingsButton()
+    {
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        AutoSize = true;
+        MinimumSize = new Size(100, 34);
+        Padding = new Padding(12, 4, 12, 4);
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.P.Panel);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Width < 3 || Height < 3) return;
+        using var shape = NavCapsule.Round(new RectangleF(.5f,.5f,Width-2,Height-2), 7 * DeviceDpi / 96f);
+        bool hover = ClientRectangle.Contains(PointToClient(MousePosition));
+        using var brush = new SolidBrush(hover && Enabled ? Theme.P.Accent.Blend(Theme.P.Panel,.12f) : Theme.P.Panel);
+        using var pen = new Pen(hover && Enabled ? Theme.P.Accent : Theme.P.Border);
+        g.FillPath(brush,shape); g.DrawPath(pen,shape);
+        TextRenderer.DrawText(g,Text,Font,ClientRectangle,Enabled ? Theme.P.Text : Theme.P.Muted,TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-4,-4));
+    }
+}
+internal sealed class SettingsCombo : ComboBox
+{
+    public SettingsCombo()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        FlatStyle = FlatStyle.Flat;
+        ItemHeight = 27;
+        Font = new Font("Segoe UI",10f);
+    }
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= Items.Count) return;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        using var b = new SolidBrush(selected ? Theme.P.Accent.Blend(Theme.P.Panel,.15f) : Theme.P.Panel);
+        e.Graphics.FillRectangle(b,e.Bounds);
+        TextRenderer.DrawText(e.Graphics,GetItemText(Items[e.Index]),Font,Rectangle.Inflate(e.Bounds,-7,0),Theme.P.Text,TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        e.DrawFocusRectangle();
     }
 }
