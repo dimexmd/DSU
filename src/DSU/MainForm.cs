@@ -449,6 +449,11 @@ public sealed class MainForm : Form
         }
         _btnUpdateAll.Image = Theme.Icon("down", LogicalToDeviceUnits(17), Color.White, 2.2f);
         _btnCheck.Image = Theme.Icon("refresh", LogicalToDeviceUnits(17), Accent, 2.2f);
+        _btnCheck.EnabledChanged += (_, _) =>
+        {
+            _btnCheck.Image = Theme.Icon("refresh", LogicalToDeviceUnits(17), _btnCheck.Enabled ? Accent : Theme.P.Gray, 2.2f);
+            _btnCheck.FlatAppearance.BorderColor = _btnCheck.Enabled ? Accent : Theme.P.Border;
+        };
         _btnCheck.FlatAppearance.BorderColor = Accent;
         _btnUpdateAll.FlatAppearance.BorderSize = 1;
         _btnUpdateAll.FlatAppearance.BorderColor = Accent;
@@ -774,7 +779,6 @@ public sealed class MainForm : Form
     {
         Text = Loc.T("app_title");
         _tips.SetToolTip(_btnCheck, Loc.T("tip_check"));
-        _btnUpdateAll.Text = Loc.T("btn_update_all");
         _search.PlaceholderText = Loc.T("search");
         _bannerButton.Text = Loc.T("btn_self_update");
         BuildSettings();
@@ -1391,7 +1395,15 @@ public sealed class MainForm : Form
         _tips.SetToolTip(_btnUpdateAll, chosen == 0 ? Loc.T("tip_update_none")
             : chosen < total ? Loc.F("tip_update_sel", chosen) : Loc.F("tip_update_all", total));
         if (_updBadge != chosen) { _updBadge = chosen; _btnUpdateAll.Invalidate(); }
-        _btnUpdateAll.Enabled = !(_state.Checking || _state.JobRunning) && chosen > 0;
+        bool can = !(_state.Checking || _state.JobRunning) && chosen > 0;
+        if (_btnUpdateAll.Enabled != can || _btnUpdateAll.Image == null)
+        {
+            // active: blue with a white arrow; nothing to install: gray outline
+            _btnUpdateAll.Enabled = can;
+            _btnUpdateAll.BackColor = can ? Accent : Theme.P.Panel;
+            _btnUpdateAll.FlatAppearance.BorderColor = can ? Accent : Theme.P.Border;
+            _btnUpdateAll.Image = Theme.Icon("down", LogicalToDeviceUnits(17), can ? Color.White : Theme.P.Gray, 2.2f);
+        }
         InvalidateHeader();   // the "tick all" box in the header
     }
 
