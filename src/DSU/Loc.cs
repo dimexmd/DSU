@@ -18,6 +18,8 @@ public static class Loc
         ["nav_sub_log"] = ("история обновлений", "istoricul actualizărilor"),
         ["nav_sub_settings"] = ("тема, источники", "temă, surse"),
         ["nav_sub_about"] = ("версия {0}", "versiunea {0}"),
+        ["self_checking"] = ("Проверка обновлений DSU…", "Se verifică actualizările DSU…"),
+        ["btn_ok"] = ("ОК", "OK"),
         ["sc_look"] = ("Внешний вид", "Aspect"),
         ["sc_check"] = ("Проверка", "Verificare"),
         ["sc_selfupd"] = ("Обновления DSU", "Actualizări DSU"),

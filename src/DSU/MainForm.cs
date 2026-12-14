@@ -29,6 +29,7 @@ public sealed class MainForm : Form
     readonly Label _logoText = new();
     readonly Label _title = new();
     readonly Label _sub = new();
+    readonly Label _status = new() { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     readonly Button _btnCheck = new();
     readonly Button _btnUpdateAll = new();
     Panel _about = new();
@@ -111,16 +112,26 @@ public sealed class MainForm : Form
         Theme.Caption(this, Theme.Nav(_state.Settings.NavColor));
     }
 
+    /// <summary>The first menu item starts at the same height as the program list in the main window.</summary>
+    void AlignNav()
+    {
+        if (IsDisposed || !_list.IsHandleCreated || _list.Parent == null || !_nav.IsHandleCreated) return;
+        int y = _nav.PointToClient(_list.Parent.PointToScreen(_list.Location)).Y;
+        int h = Math.Max(LogicalToDeviceUnits(64), y - _nav.Padding.Top);
+        if (_logoPanel.Height != h) _logoPanel.Height = h;
+    }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         SizeHeaderButtons();
+        AlignNav();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        BeginInvoke(new Action(SizeHeaderButtons));
+        BeginInvoke(new Action(() => { SizeHeaderButtons(); AlignNav(); }));
     }
 
     /// <summary>"Проверить" and "Обновить все" are the same size: wide enough for the longest label.</summary>
@@ -307,7 +318,8 @@ public sealed class MainForm : Form
         _nav.Padding = new Padding(10, 16, 10, 12);
 
         // DIMEX logo + name
-        var logo = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Color.Transparent };
+        var logo = _logoPanel;
+        logo.Dock = DockStyle.Top; logo.Height = 72; logo.BackColor = Color.Transparent;
         int logoSize = LogicalToDeviceUnits(46);
         var logoPic = new PictureBox
         {
@@ -365,6 +377,7 @@ public sealed class MainForm : Form
         return b;
     }
 
+    readonly Panel _logoPanel = new();
     readonly PictureBox _hdrIcon = new();
     readonly Panel _searchBox = new();
     readonly Dictionary<Filter, StatCard> _cards = new();
@@ -559,6 +572,7 @@ public sealed class MainForm : Form
         _banner.Controls.Add(_bannerButton);
 
         // list
+        _list.LocationChanged += (_, _) => AlignNav();
         _list.Dock = DockStyle.Fill;
         _list.View = System.Windows.Forms.View.Details;
         _list.FullRowSelect = true;
@@ -700,6 +714,12 @@ public sealed class MainForm : Form
         _empty.LinkClicked += (_, _) => { _search.Clear(); _search.Focus(); };
         _listHost.Controls.Add(_empty);
         _overlay.BringToFront();
+        // "✓ Проверено в …" line under the list
+        _status.Dock = DockStyle.Bottom;
+        _status.Height = LogicalToDeviceUnits(28);
+        _status.ForeColor = Muted;
+        _listHost.Controls.Add(_status);
+        _status.BringToFront();
         main.Controls.Add(_listHost);
         main.Controls.Add(_settings);
         _about.Dock = DockStyle.Fill;
@@ -881,8 +901,10 @@ public sealed class MainForm : Form
             View.Programs when _filter == Filter.Ignored => Loc.T("sub_ignored"),
             View.Log => Loc.T("sub_log"),
             View.Settings or View.About => Loc.F("set_version", SelfUpdate.DisplayVersion),
-            _ => _state.Checking ? Loc.T("sub_checking") : CheckedLine(),
+            _ => "",   // for the program list this line is under the list now
         };
+        _status.Visible = _view == View.Programs;
+        _status.Text = _view == View.Programs ? (_state.Checking ? Loc.T("sub_checking") : CheckedLine()) : "";
 
         bool busy = _state.Checking || _state.JobRunning;
         _btnCheck.Enabled = !busy;
@@ -1021,22 +1043,11 @@ public sealed class MainForm : Form
     }
 
     /// <summary>"Проверить обновление" for one program; the answer shows in the bottom panel.</summary>
-    async Task CheckOne(ProgramRow r)
+    Task CheckOne(ProgramRow r)
     {
-        UseWaitCursor = true;
-        var sub = _sub.Text;
-        _sub.Text = Loc.F("one_checking", r.Name);
-        try
-        {
-            var (text, found) = await _state.CheckOneAsync(r);
-            if (text.Length == 0) return;
-            ShowNotice(r, text, found);
-        }
-        finally
-        {
-            UseWaitCursor = false;
-            if (_sub.Text == Loc.F("one_checking", r.Name)) _sub.Text = sub;
-        }
+        using var dlg = new CheckDialog(r.Name, Loc.F("one_checking", r.Name), async _ => await _state.CheckOneAsync(r), marks: true);
+        dlg.ShowDialog(this);
+        return Task.CompletedTask;
     }
 
     void ShowNotice(ProgramRow r, string text, bool attention)
@@ -1727,21 +1738,22 @@ public sealed class MainForm : Form
     }
 
     /// <summary>"Проверить обновление" for several selected programs, one by one.</summary>
-    async Task CheckMany(List<ProgramRow> rows)
+    Task CheckMany(List<ProgramRow> rows)
     {
-        UseWaitCursor = true;
-        int found = 0;
-        try
+        using var dlg = new CheckDialog(Loc.T("app_title"), Loc.F("one_checking", rows[0].Name), async report =>
         {
+            int found = 0;
             foreach (var r in rows)
             {
-                _sub.Text = Loc.F("one_checking", r.Name);
+                report(Loc.F("one_checking", r.Name));
                 var (text, f) = await _state.CheckOneAsync(r);
                 if (f && text.Length > 0) found++;
             }
-        }
-        finally { UseWaitCursor = false; RefreshAll(); }
-        ShowNotice(rows[0], Loc.F("many_checked", rows.Count, found), found > 0);
+            return (Loc.F("many_checked", rows.Count, found), found > 0);
+        }, marks: true);
+        dlg.ShowDialog(this);
+        RefreshAll();
+        return Task.CompletedTask;
     }
 
     async Task UninstallApp(InstalledApp app)
@@ -1875,6 +1887,11 @@ public sealed class MainForm : Form
         var restartBtn = Btn(Loc.T("btn_restart"), Restart, first: true);
         var restartRow = new SRow(Loc.T("theme_restart"), null, restartBtn) { Shown = WouldBeDark(s.Theme) != Theme.IsDark };
         restartRow.Title.ForeColor = Orange;
+        look.Add(new SRow(Loc.T("set_lang"), null, Combo(190, new[] { "Русский", "Română" }, Loc.Lang == "ro" ? 1 : 0, i =>
+        {
+            var l = i == 1 ? "ro" : "ru";
+            if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
+        })));
         look.Add(new SRow(Loc.T("set_theme"), null, Combo(190, themeNames, Math.Max(0, Array.IndexOf(themeKeys, s.Theme)), i =>
         {
             s.Theme = themeKeys[i];
@@ -1906,12 +1923,6 @@ public sealed class MainForm : Form
             tiles.Controls.Add(tile);
         }
         look.Add(tiles);
-        look.Add(new SRow(Loc.T("set_lang"), null, Combo(190, new[] { "Русский", "Română" }, Loc.Lang == "ro" ? 1 : 0, i =>
-        {
-            var l = i == 1 ? "ro" : "ru";
-            if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
-        })) { NoLine = true });
-
         // ---- checking
         var chk = new SettingsCard(Loc.T("sc_check"), "refresh", Color.FromArgb(15, 98, 201), Color.FromArgb(226, 236, 251));
         var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = W(72), Enabled = s.AutoCheck };
@@ -1938,17 +1949,18 @@ public sealed class MainForm : Form
         self.Add(Tog(Loc.T("s_selfupd"), null, s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
         self.Add(Tog(Loc.T("s_test"), null, s.TestBuilds, v => s.TestBuilds = v));
         var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
-        var selfBtn = Btn(Loc.T("sd_now"), () => { }, first: true);
         var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(W(12), W(9), 0, 0), Text = _state.SelfStatus };
-        selfBtn.Click += async (_, _) =>
+        var selfBtn = Btn(Loc.T("sd_now"), async () =>
         {
-            selfBtn.Enabled = false;
-            selfLbl.Text = "…";
-            bool found = await _state.CheckSelfAsync();
+            using var dlg = new CheckDialog(Loc.T("app_title"), Loc.T("self_checking"), async _ =>
+            {
+                bool found = await _state.CheckSelfAsync();
+                return (_state.SelfStatus, found);
+            }, Loc.T("btn_self_update"));
+            dlg.ShowDialog(this);
             selfLbl.Text = _state.SelfStatus;
-            selfBtn.Enabled = true;
-            if (found) await ApplySelfUpdateAsk();
-        };
+            if (dlg.ActionRequested) await ApplySelfUpdate();
+        }, first: true);
         selfRow.Controls.Add(selfBtn);
         selfRow.Controls.Add(selfLbl);
         self.Add(selfRow, 12);
@@ -2023,7 +2035,7 @@ public sealed class MainForm : Form
 
         // ---- portable folders
         var port = new SettingsCard(Loc.T("set_portable"), "doc", Color.FromArgb(15, 118, 110), Color.FromArgb(204, 251, 241));
-        var folders = new ListBox { Height = W(92), IntegralHeight = false };
+        var folders = new ListBox { Height = W(64), IntegralHeight = false };
         folders.Items.AddRange(s.PortableFolders.Cast<object>().ToArray());
         port.Add(folders, 6);
         var fRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
@@ -2084,8 +2096,8 @@ public sealed class MainForm : Form
         }));
         data.Add(dRow, 10);
 
-        page.Left.AddRange(new[] { look, chk, self });
-        page.Right.AddRange(new[] { src, port, bun, data });
+        page.Left.AddRange(new[] { look, chk, self, bun });
+        page.Right.AddRange(new[] { src, port, data });
         page.AddCards();
 
         Theme.Apply(page);
@@ -2317,7 +2329,7 @@ public sealed class StatCard : Control
         using var small = new Font("Segoe UI", 9.25f);
         int hBig = TextRenderer.MeasureText("0", big).Height, hSmall = TextRenderer.MeasureText("A", small).Height;
         int top = (Height - hBig - hSmall + (int)(2 * k)) / 2;
-        var flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
         TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), IconColor, flags);
         TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, top + hBig - (int)(2 * k), Width - tx - (int)(8 * k), hSmall), p.Muted, flags);
     }
@@ -2600,7 +2612,7 @@ public sealed class SettingsCard : Panel
     {
         float k = DeviceDpi / 96f;
         int pad = (int)(18 * k), inner = width - 2 * pad;
-        int y = (int)(52 * k);
+        int y = (int)(48 * k);
         foreach (var (c, gap) in _items)
         {
             if (c is SRow r)
@@ -2623,7 +2635,7 @@ public sealed class SettingsCard : Panel
             c.SetBounds(pad, y, inner, ch);
             y += ch;
         }
-        return y + (int)(12 * k);
+        return y + (int)(8 * k);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -2702,7 +2714,7 @@ public sealed class SRow : Panel
     public int Fit(int width)
     {
         float k = DeviceDpi / 96f;
-        int pad = (int)(11 * k), gap = (int)(16 * k);
+        int pad = (int)(8 * k), gap = (int)(16 * k);
         Width = width;
         if (Right is ToggleSwitch) Right.Size = new Size((int)(38 * k), (int)(20 * k));
         int left = Right != null ? width - Right.Width - gap : width;
