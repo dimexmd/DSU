@@ -61,7 +61,8 @@ public sealed class TrayContext : ApplicationContext
         var s = _state.Settings;
         bool overdue = s.LastCheck == null || DateTime.Now - s.LastCheck > TimeSpan.FromHours(Math.Max(1, s.CheckIntervalHours));
         // Started with Windows: give the system a minute before the first check.
-        Schedule(overdue ? TimeSpan.FromSeconds(startHidden ? 60 : 2) : null);
+        // with the periodic check off DSU still checks once at every start
+        Schedule(overdue || !s.AutoCheck ? TimeSpan.FromSeconds(startHidden ? 60 : 2) : null);
     }
 
     void BuildMenu()
@@ -100,6 +101,13 @@ public sealed class TrayContext : ApplicationContext
     {
         _timer.Stop();
         var s = _state.Settings;
+        if (!s.AutoCheck && delay == null)
+        {
+            // no periodic check: nothing to wait for
+            _state.NextCheck = null;
+            OnChanged();
+            return;
+        }
         var interval = TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours, 1, 168));
         var wait = delay ?? ((s.LastCheck ?? DateTime.Now) + interval - DateTime.Now);
         if (wait < TimeSpan.FromSeconds(1)) wait = TimeSpan.FromSeconds(1);

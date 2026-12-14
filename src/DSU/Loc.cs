@@ -14,6 +14,13 @@ public static class Loc
     {
         ["app_title"] = ("DIMEX Software Updater", "DIMEX Software Updater"),
         ["card_all"] = ("Все программы", "Toate programele"),
+        ["set_autocheck"] = ("Проверять обновления автоматически (при запуске DSU проверка есть всегда)", "Verifică actualizările automat (la pornirea DSU verificarea are loc mereu)"),
+        ["sub_checked_at"] = ("✓ Проверено в {0}", "✓ Verificat la {0}"),
+        ["sub_programs"] = ("программ: {0}", "programe: {0}"),
+        ["tip_check"] = ("Проверить (F5)", "Verifică (F5)"),
+        ["tip_update_all"] = ("Обновить все: {0} (Ctrl+U)", "Actualizează tot: {0} (Ctrl+U)"),
+        ["tip_update_sel"] = ("Обновить выбранные: {0} (Ctrl+U)", "Actualizează selectate: {0} (Ctrl+U)"),
+        ["tip_update_none"] = ("Нет обновлений для установки", "Nu sunt actualizări de instalat"),
         ["card_updates"] = ("Есть обновления", "Cu actualizări"),
         ["card_latest"] = ("Последняя версия", "Ultima versiune"),
         ["card_unknown"] = ("Не опознаны", "Neidentificate"),

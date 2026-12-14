@@ -126,14 +126,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         int h = LogicalToDeviceUnits(30);
-        var texts = new[] { Loc.T("btn_check_short"), Loc.T("btn_update_all") + " (99)", Loc.F("btn_update_sel_n", 99) };
-        int w = texts.Max(t => TextRenderer.MeasureText(t, _btnUpdateAll.Font).Width) + LogicalToDeviceUnits(46);
-        foreach (var b in new[] { _btnCheck, _btnUpdateAll })
-        {
-            b.AutoSize = false;
-            b.MinimumSize = Size.Empty;
-            b.Size = new Size(w, h);
-        }
+        foreach (var b in new[] { _btnCheck, _btnUpdateAll }) b.Size = new Size(LogicalToDeviceUnits(36), h);
         _searchBox.Height = h;
     }
 
@@ -443,20 +436,36 @@ public sealed class MainForm : Form
         };
         StyleButton(_btnUpdateAll, primary: true);
         StyleButton(_btnCheck, primary: false);
+        // icon buttons: ↻ check, ⤓ update (with a red counter); the text is in the tooltip
         foreach (var b in new[] { _btnUpdateAll, _btnCheck })
         {
-            b.MinimumSize = new Size(0, 30);
+            b.AutoSize = false;
+            b.MinimumSize = Size.Empty;
+            b.Size = new Size(36, 30);
+            b.Padding = new Padding(0);
             b.Margin = new Padding(8, 7, 0, 0);
-            b.TextImageRelation = TextImageRelation.ImageBeforeText;
-            b.ImageAlign = ContentAlignment.MiddleLeft;
-            b.Font = new Font("Segoe UI Semibold", 9f);
+            b.Text = "";
+            b.ImageAlign = ContentAlignment.MiddleCenter;
         }
-        _btnUpdateAll.Image = Theme.Icon("down", LogicalToDeviceUnits(15), Color.White, 2.2f);
-        _btnCheck.Image = Theme.Icon("refresh", LogicalToDeviceUnits(15), Accent, 2.2f);
-        _btnCheck.ForeColor = Accent;
+        _btnUpdateAll.Image = Theme.Icon("down", LogicalToDeviceUnits(17), Color.White, 2.2f);
+        _btnCheck.Image = Theme.Icon("refresh", LogicalToDeviceUnits(17), Accent, 2.2f);
         _btnCheck.FlatAppearance.BorderColor = Accent;
-        _tips.SetToolTip(_btnCheck, "F5");
-        _tips.SetToolTip(_btnUpdateAll, "Ctrl+U");
+        _btnUpdateAll.FlatAppearance.BorderSize = 1;
+        _btnUpdateAll.FlatAppearance.BorderColor = Accent;
+        _btnUpdateAll.Paint += (_, e) =>
+        {
+            if (_updBadge <= 0 || !_btnUpdateAll.Enabled) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var f = new Font("Segoe UI Semibold", 7f);
+            var t = _updBadge > 99 ? "99+" : _updBadge.ToString();
+            int h = LogicalToDeviceUnits(13), w = Math.Max(h, TextRenderer.MeasureText(t, f).Width + LogicalToDeviceUnits(4));
+            var r = new Rectangle(_btnUpdateAll.Width - w - 1, 1, w, h);
+            using (var path = RoundRect(r, h / 2))
+            using (var fill = new SolidBrush(Color.FromArgb(196, 43, 28)))
+                g.FillPath(fill, path);
+            TextRenderer.DrawText(g, t, f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        };
         _btnUpdateAll.Click += async (_, _) => await UpdateItems(Chosen().ToList());
         _btnCheck.Click += async (_, _) => await _tray.RunCheck();
 
@@ -711,22 +720,6 @@ public sealed class MainForm : Form
         _progress.Controls.Add(_progIcon);
         var progGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
-        // status bar: how the last check went, when the next one is; autocheck interval on the right
-        _statusBar.Dock = DockStyle.Bottom;
-        _statusBar.Height = 36;
-        _statusBar.BackColor = Theme.P.Panel;
-        _statusBar.Padding = new Padding(10, 1, 12, 1);
-        _statusBar.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Theme.P.Border);
-            e.Graphics.DrawRectangle(pen, 0, 0, _statusBar.Width - 1, _statusBar.Height - 1);
-        };
-        _statusBar.Paint += (_, e) => DrawStatusBar(e.Graphics);
-        _statusBar.Resize += (_, _) => _statusBar.Invalidate();
-        _statusBar.MouseMove += (_, e) => _statusBar.Cursor = _sbAutoRect.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
-        _statusBar.MouseClick += (_, e) => { if (_sbAutoRect.Contains(e.Location)) ShowIntervalMenu(); };
-        typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(_statusBar, true);
-        var statusGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
         // Dock: last added is placed first.
         // the list and, over it, the "checking…" overlay
@@ -743,8 +736,6 @@ public sealed class MainForm : Form
         main.Controls.Add(_about);
         main.Controls.Add(progGap);
         main.Controls.Add(_progress);
-        main.Controls.Add(statusGap);
-        main.Controls.Add(_statusBar);
         main.Controls.Add(spacer);
         main.Controls.Add(_banner);
         main.Controls.Add(_toolbar);
@@ -782,7 +773,7 @@ public sealed class MainForm : Form
     void ApplyTexts()
     {
         Text = Loc.T("app_title");
-        _btnCheck.Text = Loc.T("btn_check_short");
+        _tips.SetToolTip(_btnCheck, Loc.T("tip_check"));
         _btnUpdateAll.Text = Loc.T("btn_update_all");
         _search.PlaceholderText = Loc.T("search");
         _bannerButton.Text = Loc.T("btn_self_update");
@@ -908,7 +899,6 @@ public sealed class MainForm : Form
         Card(Filter.Latest, latest, r => r.Status == RowStatus.Latest, "card_latest");
         Card(Filter.Unknown, unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned, "card_unknown");
         Card(Filter.Ignored, ign, r => r.Status == RowStatus.Ignored, "card_ignored");
-        UpdateStatusBar();
 
         _title.Text = _view switch
         {
@@ -923,9 +913,7 @@ public sealed class MainForm : Form
             View.Programs when _filter == Filter.Ignored => Loc.T("sub_ignored"),
             View.Log => Loc.T("sub_log"),
             View.Settings or View.About => Loc.F("set_version", SelfUpdate.DisplayVersion),
-            _ => _state.Checking ? Loc.T("sub_checking")
-                : _state.Settings.LastCheck is { } t ? Loc.F("sub_checked", t.ToString("dd.MM.yyyy HH:mm"), _state.Apps.Count)
-                : Loc.T("sub_never"),
+            _ => _state.Checking ? Loc.T("sub_checking") : CheckedLine(),
         };
 
         bool busy = _state.Checking || _state.JobRunning;
@@ -1171,106 +1159,16 @@ public sealed class MainForm : Form
         if (!ReferenceEquals(_progIcon.Image, img)) _progIcon.Image = img;
     }
 
-    readonly Panel _statusBar = new();
-    string _sbIconKind = "clock", _sbText = "", _sbNext = "", _sbAuto = "";
-    Color _sbColor;
-    Rectangle _sbAutoRect;
-
-    void UpdateStatusBar()
+    /// <summary>"✓ Проверено в 14:25 (00:25) · программ: 69 · следующая в 20:25"</summary>
+    string CheckedLine()
     {
-        string next = "";
-        if (_state.Checking)
-        {
-            _sbIconKind = "refresh"; _sbColor = Accent; _sbText = Loc.T("sb_checking");
-        }
-        else
-        {
-            if (_state.LastError != null) { _sbIconKind = "close"; _sbColor = Red; _sbText = Loc.T("sb_failed"); }
-            else if (_state.LastCheckDuration is { } d)
-            {
-                _sbIconKind = "check"; _sbColor = Green;
-                _sbText = Loc.F("sb_done", $"{(int)d.TotalMinutes:00}:{d.Seconds:00}");
-            }
-            else if (_state.Settings.LastCheck is { } t)
-            {
-                _sbIconKind = "check"; _sbColor = Green;
-                _sbText = Loc.F("sb_last", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
-            }
-            else { _sbIconKind = "clock"; _sbColor = Muted; _sbText = Loc.T("sb_never"); }
-            if (_state.NextCheck is { } n)
-                next = "·  " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
-        }
-        _sbNext = next;
-        _sbAuto = Loc.T("sb_auto") + " " + IntervalText(_state.Settings.CheckIntervalHours);
-        _statusBar.Invalidate();
-    }
-
-    /// <summary>One line, everything centered vertically: ✓ text · next ……… 🕒 Автопроверка: … ▾</summary>
-    void DrawStatusBar(Graphics g)
-    {
-        var p = Theme.P;
-        var bar = _statusBar.ClientRectangle;
-        using (var pen = new Pen(p.Border)) g.DrawRectangle(pen, 0, 0, bar.Width - 1, bar.Height - 1);
-        int pad = LogicalToDeviceUnits(12), gap = LogicalToDeviceUnits(8), ic = LogicalToDeviceUnits(16);
-        int cy = bar.Height / 2;
-        var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
-        var font = Font;
-
-        // right: clock + "Автопроверка: каждые 6 ч" + ▾ (clickable)
-        int arrowW = LogicalToDeviceUnits(9);
-        int autoW = TextRenderer.MeasureText(g, _sbAuto, font, Size.Empty, flags).Width;
-        int right = bar.Width - pad;
-        var arrow = new Rectangle(right - arrowW, cy - LogicalToDeviceUnits(2), arrowW, LogicalToDeviceUnits(5));
-        int autoX = arrow.X - gap - autoW;
-        int clockX = autoX - gap - ic;
-        _sbAutoRect = new Rectangle(clockX - 4, 0, right - clockX + 8, bar.Height);
-        Theme.Glyph(g, "clock", new Rectangle(clockX, cy - ic / 2, ic, ic), p.Muted, 2f);
-        TextRenderer.DrawText(g, _sbAuto, font, new Rectangle(autoX, 0, autoW + 2, bar.Height), p.Text, flags);
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var b = new SolidBrush(p.Muted))
-            g.FillPolygon(b, new[] { new Point(arrow.Left, arrow.Top), new Point(arrow.Right, arrow.Top), new Point(arrow.Left + arrowW / 2, arrow.Bottom) });
-
-        // left: icon, text, "· следующая в …" (cut with … if the window is narrow)
-        int x = pad;
-        Theme.Glyph(g, _sbIconKind, new Rectangle(x, cy - ic / 2, ic, ic), _sbColor, 2.4f);
-        x += ic + gap;
-        int limit = clockX - gap * 2;
-        int tw = Math.Min(TextRenderer.MeasureText(g, _sbText, font, Size.Empty, flags).Width, Math.Max(0, limit - x));
-        TextRenderer.DrawText(g, _sbText, font, new Rectangle(x, 0, tw + 2, bar.Height), p.Text, flags | TextFormatFlags.EndEllipsis);
-        x += tw + gap;
-        if (_sbNext.Length > 0 && x < limit)
-            TextRenderer.DrawText(g, _sbNext, font, new Rectangle(x, 0, limit - x, bar.Height), p.Muted, flags | TextFormatFlags.EndEllipsis);
-    }
-
-    static string IntervalText(int h) => h switch
-    {
-        1 => Loc.T("sb_every_1h"),
-        24 => Loc.T("sb_daily"),
-        168 => Loc.T("sb_weekly"),
-        _ => Loc.F("sb_every_h", h),
-    };
-
-    /// <summary>Click on "Автопроверка: …" — pick how often DSU checks by itself.</summary>
-    void ShowIntervalMenu()
-    {
-        var s = _state.Settings;
-        var hours = new List<int> { 1, 2, 3, 6, 12, 24, 168 };
-        if (!hours.Contains(s.CheckIntervalHours)) { hours.Add(s.CheckIntervalHours); hours.Sort(); }
-        var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
-        foreach (var h in hours)
-        {
-            var it = new ToolStripMenuItem(IntervalText(h)) { Checked = h == s.CheckIntervalHours };
-            it.Click += (_, _) =>
-            {
-                s.CheckIntervalHours = h;
-                s.Save();
-                _tray.Reschedule();   // also refreshes the window
-                BuildSettings();      // the number in Settings follows
-            };
-            menu.Items.Add(it);
-        }
-        menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
-        menu.Show(_statusBar, new Point(_sbAutoRect.Right, 0), ToolStripDropDownDirection.AboveLeft);
+        if (_state.Settings.LastCheck is not { } t) return Loc.T("sub_never");
+        var line = Loc.F("sub_checked_at", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
+        if (_state.LastCheckDuration is { } d) line += $" ({(int)d.TotalMinutes:00}:{d.Seconds:00})";
+        line += " · " + Loc.F("sub_programs", _state.Apps.Count);
+        if (_state.Settings.AutoCheck && _state.NextCheck is { } n)
+            line += " · " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
+        return line;
     }
 
     void SetNav(View v, string key, int? count)
@@ -1490,12 +1388,15 @@ public sealed class MainForm : Form
     void UpdateUpdateAllButton()
     {
         int total = _state.Actionable.Count(), chosen = Chosen().Count();
-        _btnUpdateAll.Text = chosen < total ? Loc.F("btn_update_sel_n", chosen) : total > 0 ? $"{Loc.T("btn_update_all")} ({total})" : Loc.T("btn_update_all");
+        _tips.SetToolTip(_btnUpdateAll, chosen == 0 ? Loc.T("tip_update_none")
+            : chosen < total ? Loc.F("tip_update_sel", chosen) : Loc.F("tip_update_all", total));
+        if (_updBadge != chosen) { _updBadge = chosen; _btnUpdateAll.Invalidate(); }
         _btnUpdateAll.Enabled = !(_state.Checking || _state.JobRunning) && chosen > 0;
         InvalidateHeader();   // the "tick all" box in the header
     }
 
     int _moreColumn = -1;
+    int _updBadge;
     Font? _pillFont;
 
     Color RowBack(DrawListViewSubItemEventArgs e) =>
@@ -2008,9 +1909,20 @@ public sealed class MainForm : Form
         p.Controls.Add(close);
 
         // interval
-        p.Controls.Add(Caption("set_interval"));
-        var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = 80 };
+        var auto = new CheckBox { Text = Loc.T("set_autocheck"), Checked = s.AutoCheck, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+        p.Controls.Add(auto);
+        var intervalCap = Caption("set_interval");
+        intervalCap.Margin = new Padding(0, 8, 0, 4);
+        p.Controls.Add(intervalCap);
+        var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = 80, Enabled = s.AutoCheck };
         interval.ValueChanged += (_, _) => { s.CheckIntervalHours = (int)interval.Value; s.Save(); _tray.Reschedule(); };
+        auto.CheckedChanged += (_, _) =>
+        {
+            s.AutoCheck = auto.Checked;
+            s.Save();
+            interval.Enabled = auto.Checked;
+            _tray.Reschedule();
+        };
         p.Controls.Add(interval);
 
         CheckBox Check(string key, bool value, Action<bool> set)

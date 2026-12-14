@@ -9,6 +9,8 @@ public sealed class Settings
     /// <summary>"system" (as in Windows), "light" or "dark".</summary>
     public string Theme { get; set; } = "system";
     public int CheckIntervalHours { get; set; } = 6;
+    /// <summary>Repeat the check every CheckIntervalHours. Off: only at start and by hand.</summary>
+    public bool AutoCheck { get; set; } = true;
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;
     /// <summary>The window's ✕ exits DSU: "ask" first or "exit" right away.</summary>
