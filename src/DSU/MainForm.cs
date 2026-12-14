@@ -1868,7 +1868,7 @@ public sealed class MainForm : Form
 
         // language
         
-        var lang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        var lang = new SettingsCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         lang.Items.AddRange(new object[] { "Русский", "Română" });
         lang.SelectedIndex = Loc.Lang == "ro" ? 1 : 0;
         lang.SelectedIndexChanged += (_, _) =>
@@ -1881,15 +1881,15 @@ public sealed class MainForm : Form
         // theme
         
         var themeKeys = new[] { "system", "light", "dark" };
-        var theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        var theme = new SettingsCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         theme.Items.AddRange(new object[] { Loc.T("theme_system"), Loc.T("theme_light"), Loc.T("theme_dark") });
         theme.SelectedIndex = Math.Max(0, Array.IndexOf(themeKeys, s.Theme));
         AddRow(section, "set_theme", theme);
         var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
         var themeNote = new Label { Text = Loc.T("theme_restart"), AutoSize = true, ForeColor = Orange, Margin = new Padding(0, 9, 10, 0) };
-        var themeBtn = new Button { Text = Loc.T("btn_restart") };
-        StyleButton(themeBtn, primary: false);
-        themeBtn.Margin = new Padding(0);
+        var themeBtn = new SettingsButton { Text = Loc.T("btn_restart") };
+
+themeBtn.Margin = new Padding(0);
         themeBtn.Click += (_, _) => Restart();
         themeRow.Controls.Add(themeNote);
         themeRow.Controls.Add(themeBtn);
@@ -1905,7 +1905,7 @@ public sealed class MainForm : Form
 
         // menu color: four small samples, applied at once
         
-        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 0) };
+        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
         foreach (var key in Theme.NavKeys)
         {
             var k = key;
@@ -1914,7 +1914,7 @@ public sealed class MainForm : Form
                 Style = Theme.Nav(k),
                 Label = Loc.T("navc_" + k),
                 Selected = s.NavColor == k,
-                Size = new Size(90, 78),
+                Size = new Size(100, 94),
                 Margin = new Padding(0, 0, 10, 0),
             };
             tile.Click += (_, _) =>
@@ -1930,7 +1930,7 @@ public sealed class MainForm : Form
 
         // ✕ behaviour
         
-        var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+        var close = new SettingsCombo { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
         var closeKeys = new[] { "ask", "exit" };
         close.Items.AddRange(new object[] { Loc.T("set_close_ask"), Loc.T("set_close_exit") });
         close.SelectedIndex = Math.Max(0, Array.IndexOf(closeKeys, s.CloseAction));
@@ -1966,9 +1966,9 @@ public sealed class MainForm : Form
         AddRow(section, "set_testbuilds", Check("set_testbuilds", s.TestBuilds, v => s.TestBuilds = v));
 
         var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0) };
-        var selfBtn = new Button { Text = Loc.T("btn_self_check") };
-        StyleButton(selfBtn, primary: false);
-        selfBtn.Margin = new Padding(0);
+        var selfBtn = new SettingsButton { Text = Loc.T("btn_self_check") };
+
+selfBtn.Margin = new Padding(0);
         var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(10, 9, 0, 0), Text = _state.SelfStatus };
         selfBtn.Click += async (_, _) =>
         {
@@ -2051,9 +2051,10 @@ public sealed class MainForm : Form
         void FolderVisibility() { folders.Visible = folders.Items.Count > 0; emptyFolders.Visible = folders.Items.Count == 0; }
         section.Controls.Add(folders); section.Controls.Add(emptyFolders); FolderVisibility();
         var fRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 0) };
-        var add = new Button { Text = Loc.T("btn_add") };
-        var rem = new Button { Text = Loc.T("btn_remove") };
-        StyleButton(add, false); StyleButton(rem, false);
+        var add = new SettingsButton { Text = Loc.T("btn_add") };
+        var rem = new SettingsButton { Text = Loc.T("btn_remove") };
+
+
         add.Margin = new Padding(0);
         add.Click += (_, _) =>
         {
@@ -2082,9 +2083,10 @@ public sealed class MainForm : Form
         section = Card(right, "set_bundles");
         section.Controls.Add(new Label { Text = Loc.T("set_bundles_hint"), AutoSize = true, ForeColor = Muted, MaximumSize = new Size(LogicalToDeviceUnits(560), 0) });
         var bRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0) };
-        var bExport = new Button { Text = Loc.T("bundle_export") };
-        var bImport = new Button { Text = Loc.T("bundle_import") };
-        StyleButton(bExport, false); StyleButton(bImport, false);
+        var bExport = new SettingsButton { Text = Loc.T("bundle_export") };
+        var bImport = new SettingsButton { Text = Loc.T("bundle_import") };
+
+
         bExport.Margin = new Padding(0);
         bExport.Click += async (_, _) => await ExportBundle();
         bImport.Click += async (_, _) => await ImportBundle();
@@ -2097,9 +2099,10 @@ public sealed class MainForm : Form
         var path = new TextBox { ReadOnly = true, Text = Settings.DataDir, Font = new Font("Consolas", 9), BackColor = Bg, BorderStyle = BorderStyle.None };
         section.Controls.Add(path);
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
-        var open = new Button { Text = Loc.T("set_open_data") };
-        var copy = new Button { Text = Loc.T("set_copy_data") };
-        StyleButton(open, false); StyleButton(copy, false);
+        var open = new SettingsButton { Text = Loc.T("set_open_data") };
+        var copy = new SettingsButton { Text = Loc.T("set_copy_data") };
+
+
         open.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(Settings.DataDir) { UseShellExecute = true }); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
         copy.Click += (_, _) => { try { Clipboard.SetText(Settings.DataDir); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
         actions.Controls.Add(open); actions.Controls.Add(copy); section.Controls.Add(actions);
@@ -2112,7 +2115,8 @@ public sealed class MainForm : Form
             try
             {
                 int gap = LogicalToDeviceUnits(12);
-                int width = Math.Max(LogicalToDeviceUnits(340), Math.Min(LogicalToDeviceUnits(620), (p.ClientSize.Width - gap * 3 - SystemInformation.VerticalScrollBarWidth) / 2));
+                int width = Math.Max(LogicalToDeviceUnits(340), Math.Min(LogicalToDeviceUnits(680), (p.ClientSize.Width - gap * 3 - SystemInformation.VerticalScrollBarWidth) / 2));
+                grid.Left = Math.Max(gap, (p.ClientSize.Width - width * 2 - gap * 2) / 2);
                 foreach (var col in new[] { left, right })
                 {
                     col.MinimumSize = new Size(width, 0); col.MaximumSize = new Size(width, 0);
@@ -2140,6 +2144,10 @@ public sealed class MainForm : Form
         ResizeCards();
 
         Theme.Apply(p);
+        foreach (var col in new[] { left, right })
+            foreach (var card in col.Controls.OfType<SettingsCard>())
+                foreach (var row in card.Controls.OfType<SettingsRow>())
+                    row.PerformLayout();
         if (parent != null)
         {
             int idx = parent.Controls.GetChildIndex(_settings);
