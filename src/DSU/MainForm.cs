@@ -1220,7 +1220,9 @@ public sealed class MainForm : Form
                     var source = pr.SourceText ?? Choco.SourceName(pr.Item?.Source) ?? (pr.Status == RowStatus.Latest ? "winget" : "");
                     if (pr.Item?.AltSource is { } alt) source += " +" + Choco.SourceName(alt);
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
-                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "", "", "" })
+                    // up to date: the latest available version is the installed one
+                    var avail = pr.Available.Length == 0 && pr.Status == RowStatus.Latest ? pr.Installed : pr.Available;
+                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, avail, status, source, "", "", "" })
                     {
                         Tag = pr,
                         ImageKey = ImageFor(pr.IconKey, pr.Name),
@@ -1901,7 +1903,7 @@ public sealed class MainForm : Form
         })));
         look.Add(restartRow);
         look.Add(new SRow(Loc.T("set_navcolor"), null) { NoLine = true });
-        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
+        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel, Tag = "center" };
         foreach (var key in Theme.NavKeys)
         {
             var k = key;
@@ -2516,22 +2518,25 @@ public sealed class NavColorTile : Control
     }
 }
 
-/// <summary>Settings page: two columns of cards of equal height, one column when narrow.</summary>
+/// <summary>Settings page: two columns of cards, bottoms aligned; one column when narrow. Cards live on an inner panel
+/// whose height is exactly the content, so the scroll bar shows only when the cards really do not fit.</summary>
 public sealed class SettingsPage : Panel
 {
     public readonly List<SettingsCard> Left = new();
     public readonly List<SettingsCard> Right = new();
+    readonly Panel _inner = new();
     bool _busy;
 
     public SettingsPage()
     {
         AutoScroll = true;
         DoubleBuffered = true;
+        Controls.Add(_inner);
     }
 
     public void AddCards()
     {
-        foreach (var c in Left.Concat(Right)) Controls.Add(c);
+        foreach (var c in Left.Concat(Right)) _inner.Controls.Add(c);
     }
 
     protected override void OnResize(EventArgs eventargs) { base.OnResize(eventargs); Relayout(); }
@@ -2539,52 +2544,52 @@ public sealed class SettingsPage : Panel
 
     public void Relayout()
     {
-        if (_busy || ClientSize.Width <= 0) return;
+        if (_busy || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
         _busy = true;
         try
         {
             float k = DeviceDpi / 96f;
             int m = (int)(16 * k), gap = (int)(16 * k);
-            int ox = AutoScrollPosition.X, oy = AutoScrollPosition.Y;
-            int total = ClientSize.Width - 2 * m;
+            int width = ClientSize.Width;
+            int total = width - 2 * m;
             bool one = total < (int)(700 * k);
-            SuspendLayout();
+            _inner.SuspendLayout();
             int bottom;
             if (one)
             {
-                bottom = Stack(Left.Concat(Right).ToList(), m + ox, total, gap, m + oy) - oy;
+                bottom = Stack(Left.Concat(Right).ToList(), m, total, gap, m, 0);
             }
             else
             {
                 int w = (total - gap) / 2;
-                int bl = Stack(Left, m + ox, w, gap, m + oy) - oy;
-                int br = Stack(Right, m + ox + w + gap, w, gap, m + oy) - oy;
-                bottom = Math.Max(bl, br);
-                Stretch(Left, bottom - bl);
-                Stretch(Right, bottom - br);
+                int bl = Stack(Left, m, w, gap, m, 0);
+                int br = Stack(Right, m + w + gap, w, gap, m, 0);
+                bottom = Math.Max(Math.Max(bl, br), ClientSize.Height - m);
+                // spread the spare room between the cards (not more than a little per gap), both columns end together
+                int maxExtra = (int)(28 * k);
+                Stack(Left, m, w, gap, m, Math.Min(maxExtra, Left.Count > 1 ? (bottom - bl) / (Left.Count - 1) : 0));
+                Stack(Right, m + w + gap, w, gap, m, Math.Min(maxExtra, Right.Count > 1 ? (bottom - br) / (Right.Count - 1) : 0));
+                int el = Left.Count > 0 ? Left[^1].Bottom : 0, er = Right.Count > 0 ? Right[^1].Bottom : 0;
+                int end = Math.Max(el, er);
+                if (Left.Count > 0 && end > el) Left[^1].Height += end - el;
+                if (Right.Count > 0 && end > er) Right[^1].Height += end - er;
+                bottom = end;
             }
-            AutoScrollMinSize = new Size(0, bottom + m);
-            ResumeLayout(false);
+            _inner.SetBounds(0, 0, width, bottom + m);
+            _inner.ResumeLayout(false);
         }
         finally { _busy = false; }
     }
 
-    static int Stack(List<SettingsCard> cards, int x, int w, int gap, int y)
+    static int Stack(List<SettingsCard> cards, int x, int w, int gap, int y, int extraGap)
     {
         foreach (var c in cards)
         {
             int h = c.Fit(w);
             c.SetBounds(x, y, w, h);
-            y += h + gap;
+            y += h + gap + extraGap;
         }
-        return y - gap;
-    }
-
-    static void Stretch(List<SettingsCard> cards, int extra)
-    {
-        if (cards.Count == 0 || extra <= 0) return;
-        var last = cards[^1];
-        last.Height += extra;
+        return y - gap - extraGap;
     }
 }
 
@@ -2630,7 +2635,18 @@ public sealed class SettingsCard : Panel
                 l.AutoSize = false;
                 ch = SRow.Measure(l.Text, l.Font, inner, l.Padding);
             }
-            else if (c is FlowLayoutPanel f) ch = f.GetPreferredSize(new Size(inner, 0)).Height;
+            else if (c is FlowLayoutPanel f)
+            {
+                var ps = f.GetPreferredSize(new Size(inner, 0));
+                ch = ps.Height;
+                if (f.Tag as string == "center")
+                {
+                    int pw = Math.Min(inner, ps.Width);
+                    f.SetBounds(pad + (inner - pw) / 2, y, pw, ch);
+                    y += ch;
+                    continue;
+                }
+            }
             else ch = c.Height;
             c.SetBounds(pad, y, inner, ch);
             y += ch;
