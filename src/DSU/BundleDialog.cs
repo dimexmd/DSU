@@ -3,6 +3,12 @@ namespace DSU;
 /// <summary>Pick which programs from a bundle to install (those already installed are not listed).</summary>
 public sealed class BundleDialog : Form
 {
+    protected override void OnLoad(EventArgs e)
+    {
+        Theme.Apply(this);
+        base.OnLoad(e);
+    }
+
     readonly CheckedListBox _list = new() { CheckOnClick = true, IntegralHeight = false, Dock = DockStyle.Fill };
     readonly List<(string id, string source)> _packages;
 

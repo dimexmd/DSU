@@ -3,6 +3,12 @@ namespace DSU;
 /// <summary>Double-click on a program: everything DSU knows about it, plus winget's description.</summary>
 public sealed class ProgramCard : Form
 {
+    protected override void OnLoad(EventArgs e)
+    {
+        Theme.Apply(this);
+        base.OnLoad(e);
+    }
+
     readonly TextBox _details = new()
     {
         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,

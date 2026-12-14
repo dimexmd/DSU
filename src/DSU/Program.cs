@@ -18,9 +18,10 @@ static class Program
         SelfUpdate.CleanupOld();
 
         bool afterUpdate = args.Contains("--after-update");
+        bool restart = args.Contains("--restart");   // theme change: wait for the old copy to exit
         using var mutex = new Mutex(false, MutexName);
         bool owned;
-        try { owned = mutex.WaitOne(afterUpdate ? 15000 : 0); }
+        try { owned = mutex.WaitOne(afterUpdate || restart ? 15000 : 0); }
         catch (AbandonedMutexException) { owned = true; }
 
         if (!owned && OlderCopiesRunning() is { Count: > 0 } older)
@@ -52,6 +53,10 @@ static class Program
         try
         {
             ApplicationConfiguration.Initialize();
+            Theme.Init(Settings.Load().Theme);
+#pragma warning disable WFO5001, WFO5000
+            if (Theme.IsDark) Application.SetColorMode(SystemColorMode.Dark);
+#pragma warning restore WFO5001, WFO5000
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (_, e) => ReportError(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) LogError(ex); };

@@ -3,6 +3,12 @@ namespace DSU;
 /// <summary>Pick the winget package that matches an installed program winget didn't recognize.</summary>
 public sealed class MapDialog : Form
 {
+    protected override void OnLoad(EventArgs e)
+    {
+        Theme.Apply(this);
+        base.OnLoad(e);
+    }
+
     readonly ListView _list = new();
     public string? SelectedId { get; private set; }
 

@@ -3,6 +3,12 @@ namespace DSU;
 /// <summary>"Параметры обновления" for one program: scope, installer window, hash check.</summary>
 public sealed class OptionsDialog : Form
 {
+    protected override void OnLoad(EventArgs e)
+    {
+        Theme.Apply(this);
+        base.OnLoad(e);
+    }
+
     readonly ComboBox _scope = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
     readonly CheckBox _interactive = new() { AutoSize = true };
     readonly CheckBox _skipHash = new() { AutoSize = true };

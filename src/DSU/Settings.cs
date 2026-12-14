@@ -6,6 +6,8 @@ namespace DSU;
 public sealed class Settings
 {
     public string Language { get; set; } = "ru";
+    /// <summary>"system" (as in Windows), "light" or "dark".</summary>
+    public string Theme { get; set; } = "system";
     public int CheckIntervalHours { get; set; } = 6;
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;

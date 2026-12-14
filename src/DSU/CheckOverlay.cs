@@ -81,8 +81,8 @@ public sealed class CheckOverlay : Control
     {
         var g = e.Graphics;
         if (_snapshot != null) g.DrawImage(_snapshot, 0, 0);
-        else g.Clear(Color.White);
-        using (var veil = new SolidBrush(Color.FromArgb(170, 243, 244, 246)))
+        else g.Clear(Theme.P.Panel);
+        using (var veil = new SolidBrush(Color.FromArgb(170, Theme.P.Bg)))
             g.FillRectangle(veil, ClientRectangle);
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -93,26 +93,26 @@ public sealed class CheckOverlay : Control
             g.TranslateTransform(0, LogicalToDeviceUnits(3));
             g.FillPath(shadow, path);
             g.ResetTransform();
-            g.FillPath(Brushes.White, path);
-            using var pen = new Pen(Color.FromArgb(220, 223, 229));
+            using (var cardFill = new SolidBrush(Theme.P.Panel)) g.FillPath(cardFill, path);
+            using var pen = new Pen(Theme.P.Border);
             g.DrawPath(pen, path);
         }
 
         // spinning ring
         int d = LogicalToDeviceUnits(44);
         var ring = new Rectangle(card.X + LogicalToDeviceUnits(24), card.Y + (card.Height - d) / 2, d, d);
-        using (var track = new Pen(Color.FromArgb(226, 232, 243), LogicalToDeviceUnits(5)))
+        using (var track = new Pen(Theme.P.AccentSoft, LogicalToDeviceUnits(5)))
             g.DrawEllipse(track, ring);
-        using (var arc = new Pen(Color.FromArgb(15, 98, 201), LogicalToDeviceUnits(5)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var arc = new Pen(Theme.P.Accent, LogicalToDeviceUnits(5)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(arc, ring, _angle, 100);
 
         int tx = ring.Right + LogicalToDeviceUnits(18);
         var textRect = new Rectangle(tx, card.Y + LogicalToDeviceUnits(36), card.Right - tx - LogicalToDeviceUnits(16), LogicalToDeviceUnits(30));
         using var f1 = new Font("Segoe UI Semibold", 12f);
-        TextRenderer.DrawText(g, _title, f1, textRect, Color.FromArgb(27, 29, 33), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, _title, f1, textRect, Theme.P.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         var stepRect = new Rectangle(tx, textRect.Bottom + LogicalToDeviceUnits(4), textRect.Width, LogicalToDeviceUnits(44));
         using var f2 = new Font("Segoe UI", 9.75f);
-        TextRenderer.DrawText(g, _step, f2, stepRect, Color.FromArgb(91, 97, 107), TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, _step, f2, stepRect, Theme.P.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
     }
 
     protected override void OnResize(EventArgs e)

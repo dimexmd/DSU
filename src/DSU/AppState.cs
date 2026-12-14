@@ -26,6 +26,9 @@ public sealed class AppState
     /// <summary>Result of the last DSU self-check, readable (shown in settings).</summary>
     public string SelfStatus { get; private set; } = "";
     public DateTime? NextCheck { get; set; }
+    /// <summary>How long the last check took (this session only).</summary>
+    public TimeSpan? LastCheckDuration { get; private set; }
+    DateTime _checkStarted;
 
     /// <summary>NVIDIA card on this PC (read from the registry; null = none).</summary>
     public NvGpu? Gpu { get; private set; }
@@ -688,6 +691,7 @@ public sealed class AppState
     {
         if (Checking || JobRunning) return;
         Checking = true;
+        _checkStarted = DateTime.Now;
         LastError = null;
         Raise();
         try
@@ -922,6 +926,7 @@ public sealed class AppState
         finally
         {
             Checking = false;
+            LastCheckDuration = DateTime.Now - _checkStarted;
             Raise();
         }
     }

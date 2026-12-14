@@ -5,35 +5,31 @@ namespace DSU;
 public sealed class MainForm : Form
 {
     enum View { Programs, Log, Settings, About }
-    enum Filter { All, Updates, Unknown, Ignored }
+    enum Filter { All, Updates, Latest, Unknown, Ignored }
 
-    static readonly Color Bg = Color.FromArgb(243, 244, 246);
-    static readonly Color NavBg = Color.FromArgb(236, 238, 242);
-    static readonly Color NavSel = Color.FromArgb(226, 232, 243);
-    static readonly Color Accent = Color.FromArgb(15, 98, 201);
-    static readonly Color Muted = Color.FromArgb(91, 97, 107);
-    static readonly Color Orange = Color.FromArgb(138, 75, 6);
-    static readonly Color Red = Color.FromArgb(163, 25, 31);
-    static readonly Color Green = Color.FromArgb(13, 107, 54);
-    static readonly Color Gray = Color.FromArgb(107, 111, 120);
+    static Color Bg => Theme.P.Bg;
+    static Color NavBg => Theme.P.Nav;
+    static Color NavSel => Theme.P.NavSel;
+    static Color Accent => Theme.P.Accent;
+    static Color Muted => Theme.P.Muted;
+    static Color Orange => Theme.P.Orange;
+    static Color Red => Theme.P.Red;
+    static Color Green => Theme.P.Green;
+    static Color Gray => Theme.P.Gray;
 
     readonly AppState _state;
     readonly TrayContext _tray;
     View _view = View.Programs;
     Filter _filter = Filter.All;
-    readonly Dictionary<Filter, RadioButton> _filterButtons = new();
     List<ProgramRow> _rows = new();
     bool _allowClose;
 
     readonly Panel _nav = new();
     readonly Dictionary<View, Button> _navButtons = new();
-    readonly Label _navFooter = new();
     readonly Label _title = new();
     readonly Label _sub = new();
     readonly Button _btnCheck = new();
     readonly Button _btnUpdateAll = new();
-    readonly Button _btnLang = new();
-    readonly Button _btnSettings = new();
     Panel _about = new();
     readonly TextBox _search = new();
     readonly Panel _toolbar = new();
@@ -46,7 +42,7 @@ public sealed class MainForm : Form
     readonly LinkLabel _empty = new()
     {
         AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-        BackColor = Color.White, Visible = false, LinkBehavior = LinkBehavior.HoverUnderline,
+        BackColor = Theme.P.Panel, Visible = false, LinkBehavior = LinkBehavior.HoverUnderline,
     };
     readonly ContextMenuStrip _menu = new();
     readonly Panel _progress = new();
@@ -72,7 +68,8 @@ public sealed class MainForm : Form
         Icon = icon;
         Font = new Font("Segoe UI", 9.75f);
         BackColor = Bg;
-        Size = new Size(1120, 740);
+        ForeColor = Theme.P.Text;
+        Size = new Size(1180, 760);
         MinimumSize = new Size(900, 560);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -84,7 +81,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Left,
             Width = LogicalToDeviceUnits(5),
-            BackColor = Color.FromArgb(226, 229, 235),
+            BackColor = Theme.P.Border,
             MinSize = LogicalToDeviceUnits(180),
             MinExtra = LogicalToDeviceUnits(600),
         };
@@ -104,6 +101,40 @@ public sealed class MainForm : Form
         ShowView(View.Programs);
         _state.ProgressChanged += UpdateProgress;
         _state.StageChanged += UpdateOverlay;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.TitleBar(this);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        SizeHeaderButtons();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        BeginInvoke(new Action(SizeHeaderButtons));
+    }
+
+    /// <summary>"Проверить" and "Обновить все" are the same size: wide enough for the longest label.</summary>
+    void SizeHeaderButtons()
+    {
+        if (IsDisposed) return;
+        int h = LogicalToDeviceUnits(30);
+        var texts = new[] { Loc.T("btn_check_short"), Loc.T("btn_update_all") + " (99)", Loc.F("btn_update_sel_n", 99) };
+        int w = texts.Max(t => TextRenderer.MeasureText(t, _btnUpdateAll.Font).Width) + LogicalToDeviceUnits(46);
+        foreach (var b in new[] { _btnCheck, _btnUpdateAll })
+        {
+            b.AutoSize = false;
+            b.MinimumSize = Size.Empty;
+            b.Size = new Size(w, h);
+        }
+        _searchBox.Height = h;
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -281,8 +312,8 @@ public sealed class MainForm : Form
         _nav.BackColor = NavBg;
         _nav.Padding = new Padding(10, 14, 10, 12);
 
-        // DIMEX logo + name; tall on purpose: the first button starts level with the top of the list
-        var logo = new Panel { Dock = DockStyle.Top, Height = 116 };
+        // DIMEX logo + name
+        var logo = new Panel { Dock = DockStyle.Top, Height = 78 };
         int logoSize = LogicalToDeviceUnits(44);
         var logoPic = new PictureBox
         {
@@ -297,30 +328,46 @@ public sealed class MainForm : Form
             Text = "DIMEX\nSoftware Updater",
             Font = new Font("Segoe UI Semibold", 10.5f),
             AutoSize = true,
+            ForeColor = Theme.P.Text,
             Location = new Point(logoSize + 10, 2),
         };
         logo.Controls.Add(logoPic);
         logo.Controls.Add(logoText);
 
-        _navFooter.Dock = DockStyle.Bottom;
-        _navFooter.Height = 44;
-        _navFooter.ForeColor = Muted;
-        _navFooter.Font = new Font("Segoe UI", 8.75f);
-        _navFooter.Padding = new Padding(6, 0, 0, 0);
-
-        var views = new[] { View.Programs, View.Log };
-        // Docked Top controls stack in reverse order of adding.
+        // bottom: a thin line, "О программе", "Настройки" (Dock: last added sits at the edge)
+        var line = new Panel { Dock = DockStyle.Bottom, Height = 14 };
+        line.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.P.Border);
+            int y = line.Height / 2;
+            e.Graphics.DrawLine(pen, 4, y, line.Width - 4, y);
+        };
+        _nav.Controls.Add(line);
         var aboutBtn = MakeNavButton(View.About);
         aboutBtn.Dock = DockStyle.Bottom;
         _nav.Controls.Add(aboutBtn);
-        _nav.Controls.Add(_navFooter);
-        foreach (var v in Enumerable.Reverse(views))
+        _nav.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 4 });
+        var setBtn = MakeNavButton(View.Settings);
+        setBtn.Dock = DockStyle.Bottom;
+        _nav.Controls.Add(setBtn);
+
+        foreach (var v in new[] { View.Log, View.Programs })
         {
-            _nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 }); // gap between buttons
+            _nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 4 }); // gap between buttons
             _nav.Controls.Add(MakeNavButton(v));
         }
         _nav.Controls.Add(logo);
     }
+
+    static string NavGlyph(View v) => v switch
+    {
+        View.Programs => "grid",
+        View.Log => "doc",
+        View.About => "info",
+        _ => "gear",
+    };
+
+    readonly Dictionary<View, int> _navBadge = new();
 
     Button MakeNavButton(View v)
     {
@@ -330,117 +377,174 @@ public sealed class MainForm : Form
             Height = 40,
             FlatStyle = FlatStyle.Flat,
             TextAlign = ContentAlignment.MiddleLeft,
+            ImageAlign = ContentAlignment.MiddleLeft,
+            TextImageRelation = TextImageRelation.ImageBeforeText,
             Padding = new Padding(8, 0, 0, 0),
-            BackColor = Color.White,
+            BackColor = NavBg,
+            ForeColor = Theme.P.Text,
             Cursor = Cursors.Hand,
             Tag = v,
         };
-        // a real button: white with a thin border; the open section is tinted
-        b.FlatAppearance.BorderSize = 1;
-        b.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(246, 247, 249);
+        b.FlatAppearance.BorderSize = 0;
+        b.FlatAppearance.MouseOverBackColor = Theme.P.Hover;
+        b.FlatAppearance.MouseDownBackColor = NavSel;
         b.Click += (_, _) => ShowView(v);
+        // red counter at the right edge (e.g. "Программы ❶")
+        b.Paint += (_, e) =>
+        {
+            if (!_navBadge.TryGetValue(v, out var n) || n <= 0) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var f = new Font("Segoe UI Semibold", 8.25f);
+            var t = n.ToString();
+            var sz = TextRenderer.MeasureText(t, f);
+            int h = LogicalToDeviceUnits(18), w = Math.Max(h, sz.Width + LogicalToDeviceUnits(8));
+            var r = new Rectangle(b.Width - w - LogicalToDeviceUnits(10), (b.Height - h) / 2, w, h);
+            using (var path = RoundRect(r, h / 2))
+            using (var fill = new SolidBrush(Theme.IsDark ? Color.FromArgb(220, 70, 80) : Red))
+                g.FillPath(fill, path);
+            TextRenderer.DrawText(g, t, f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        };
         _navButtons[v] = b;
         return b;
     }
 
+    readonly PictureBox _hdrIcon = new();
+    readonly Panel _searchBox = new();
+    readonly Dictionary<Filter, StatCard> _cards = new();
+    readonly ToolTip _tips = new();
+
     Control BuildMain()
     {
-        var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24, 18, 24, 18), BackColor = Bg };
+        var main = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 16, 22, 14), BackColor = Bg };
 
-        // header
-        var header = new Panel { Dock = DockStyle.Top, Height = 64 };
+        // header: ↻ title / "Проверено…" on the left; search, "Проверить", "Обновить все" on the right
+        var header = new Panel { Dock = DockStyle.Top, Height = 60 };
+        _hdrIcon.Image = Theme.Icon("refresh", LogicalToDeviceUnits(30), Accent, 2.2f);
+        _hdrIcon.SizeMode = PictureBoxSizeMode.CenterImage;
+        _hdrIcon.Size = new Size(36, 36);
+        _hdrIcon.Location = new Point(0, 6);
         _title.Font = new Font("Segoe UI Semibold", 17f);
         _title.AutoSize = true;
-        _title.Location = new Point(0, 0);
+        _title.Location = new Point(44, 0);
         _sub.AutoSize = true;
         _sub.ForeColor = Muted;
-        _sub.Location = new Point(2, 38);
+        _sub.Location = new Point(46, 38);
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
             FlowDirection = FlowDirection.RightToLeft,
             AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(0, 0, 0, 0),   // gear sits in the very top-right corner
         };
         StyleButton(_btnUpdateAll, primary: true);
         StyleButton(_btnCheck, primary: false);
-        StyleButton(_btnLang, primary: false);
-        // gear = settings, top right next to the language button
-        StyleButton(_btnSettings, primary: false);
-        _btnSettings.Font = new Font("Segoe Fluent Icons", 11f);
-        if (_btnSettings.Font.Name != "Segoe Fluent Icons") _btnSettings.Font = new Font("Segoe MDL2 Assets", 11f);
-        _btnSettings.Text = "\uE713";
-        _btnSettings.Width = 44;
-        _btnSettings.Click += (_, _) => ShowView(_view == View.Settings ? View.Programs : View.Settings);
-        _btnLang.Width = 48;
+        foreach (var b in new[] { _btnUpdateAll, _btnCheck })
+        {
+            b.MinimumSize = new Size(0, 30);
+            b.Margin = new Padding(8, 7, 0, 0);
+            b.TextImageRelation = TextImageRelation.ImageBeforeText;
+            b.ImageAlign = ContentAlignment.MiddleLeft;
+            b.Font = new Font("Segoe UI Semibold", 9f);
+        }
+        _btnUpdateAll.Image = Theme.Icon("down", LogicalToDeviceUnits(15), Color.White, 2.2f);
+        _btnCheck.Image = Theme.Icon("refresh", LogicalToDeviceUnits(15), Accent, 2.2f);
+        _btnCheck.ForeColor = Accent;
+        _btnCheck.FlatAppearance.BorderColor = Accent;
+        _tips.SetToolTip(_btnCheck, "F5");
+        _tips.SetToolTip(_btnUpdateAll, "Ctrl+U");
         _btnUpdateAll.Click += async (_, _) => await UpdateItems(Chosen().ToList());
         _btnCheck.Click += async (_, _) => await _tray.RunCheck();
-        _btnLang.Click += (_, _) => SetLanguage(Loc.Lang == "ru" ? "ro" : "ru");
-        // top right: gear, and the search box to its left (language is in Settings now)
-        buttons.Controls.Add(_btnSettings);
+
+        // search field with a magnifier and ✕
+        _searchBox.Size = new Size(230, 30);
+        _searchBox.Margin = new Padding(0, 7, 0, 0);
+        _searchBox.BackColor = Theme.P.Panel;
+        _searchBox.Padding = new Padding(8, 1, 2, 1);
+        _searchBox.Paint += (_, e) =>
+        {
+            using var pen = new Pen(_search.Focused ? Accent : Theme.P.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _searchBox.Width - 1, _searchBox.Height - 1);
+        };
+        var sIcon = new PictureBox
+        {
+            Dock = DockStyle.Left,
+            Width = 22,
+            SizeMode = PictureBoxSizeMode.CenterImage,
+            Image = Theme.Icon("search", LogicalToDeviceUnits(15), Muted),
+        };
+        var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2, 6, 0, 0) };
+        _search.BorderStyle = BorderStyle.None;
+        _search.Dock = DockStyle.Top;
+        _search.BackColor = Theme.P.Panel;
+        _search.ForeColor = Theme.P.Text;
+        holder.Controls.Add(_search);
         var clear = new Button
         {
-            Text = "✕",
+            Dock = DockStyle.Right,
+            Width = 26,
             FlatStyle = FlatStyle.Flat,
-            Size = new Size(LogicalToDeviceUnits(28), LogicalToDeviceUnits(28)),
-            Margin = new Padding(0, 4, 8, 0),
-            BackColor = Color.White,
+            BackColor = Theme.P.Panel,
+            Image = Theme.Icon("close", LogicalToDeviceUnits(12), Muted, 2.2f),
             Cursor = Cursors.Hand,
             Visible = false,
             TabStop = false,
         };
-        clear.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+        clear.FlatAppearance.BorderSize = 0;
+        clear.FlatAppearance.MouseOverBackColor = Theme.P.Hover;
         clear.Click += (_, _) => { _search.Clear(); _search.Focus(); };
         _search.TextChanged += (_, _) => clear.Visible = _search.TextLength > 0;
         _search.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { _search.Clear(); e.SuppressKeyPress = true; } };
-        buttons.Controls.Add(clear);
-        _search.Width = 260;
-        _search.Margin = new Padding(0, 5, 2, 0);
-        buttons.Controls.Add(_search);
+        _search.GotFocus += (_, _) => _searchBox.Invalidate();
+        _search.LostFocus += (_, _) => _searchBox.Invalidate();
+        _searchBox.Click += (_, _) => _search.Focus();
+        holder.Click += (_, _) => _search.Focus();
+        _searchBox.Controls.Add(holder);
+        _searchBox.Controls.Add(sIcon);
+        _searchBox.Controls.Add(clear);
+
+        buttons.Controls.Add(_btnUpdateAll);
+        buttons.Controls.Add(_btnCheck);
+        buttons.Controls.Add(_searchBox);
         header.Controls.Add(buttons);
+        header.Controls.Add(_hdrIcon);
         header.Controls.Add(_title);
         header.Controls.Add(_sub);
 
-        // search
+        // four cards = the list filter (they replace the tabs); click the active one again for all programs
         _toolbar.Dock = DockStyle.Top;
-        _toolbar.Height = 42;
-        _search.TextChanged += (_, _) => RefreshAll();   // tab counts follow the search too
-        // one row: filters on the left, "Проверить сейчас" + "Обновить все" on the right
-        var actions = new FlowLayoutPanel
+        _toolbar.Height = 78;
+        _search.TextChanged += (_, _) => RefreshAll();   // card counts follow the search too
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
+        for (int i = 0; i < 4; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        var pal = Theme.P;
+        var defs = new (Filter f, string glyph, Color fg, Color bg)[]
         {
-            Dock = DockStyle.Right,
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            WrapContents = false,
+            (Filter.Updates, "down", pal.Accent, pal.AccentSoft),
+            (Filter.Latest, "check", pal.Green, pal.GreenBg),
+            (Filter.Unknown, "question", pal.Accent, pal.AccentSoft),
+            (Filter.Ignored, "eyeoff", pal.Gray, Theme.IsDark ? pal.Hover : pal.Bg),
         };
-        actions.Controls.Add(_btnUpdateAll);
-        actions.Controls.Add(_btnCheck);
-        _toolbar.Controls.Add(actions);
-        var filters = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Location = new Point(0, 2) };
-        foreach (var f in new[] { Filter.All, Filter.Updates, Filter.Unknown, Filter.Ignored })
+        for (int i = 0; i < defs.Length; i++)
         {
-            var rb = new RadioButton
+            var (f, glyph, fg, bg) = defs[i];
+            var card = new StatCard
             {
-                Appearance = Appearance.Button,
-                FlatStyle = FlatStyle.Flat,
-                AutoSize = true,
-                MinimumSize = new Size(0, 30),
-                Padding = new Padding(8, 0, 8, 0),
-                Margin = new Padding(0, 0, 6, 0),
-                TextAlign = ContentAlignment.MiddleCenter,
-                BackColor = Color.White,
-                Cursor = Cursors.Hand,
-                Checked = f == _filter,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, i < 3 ? 12 : 0, 12),
+                Glyph = glyph, IconColor = fg, IconBack = bg,
             };
-            rb.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
-            rb.FlatAppearance.CheckedBackColor = NavSel;
-            rb.CheckedChanged += (_, _) => { if (rb.Checked) { _filter = f; RefreshAll(); InvalidateHeader(); } };
-            _filterButtons[f] = rb;
-            filters.Controls.Add(rb);
+            card.Click += (_, _) =>
+            {
+                _filter = _filter == f ? Filter.All : f;
+                RefreshAll();
+                InvalidateHeader();
+            };
+            _cards[f] = card;
+            grid.Controls.Add(card, i, 0);
         }
-        _toolbar.Controls.Add(filters);
+        _toolbar.Controls.Add(grid);
 
         // banner: progress / errors / new DSU version
         _banner.Dock = DockStyle.Top;
@@ -461,7 +565,13 @@ public sealed class MainForm : Form
         _list.FullRowSelect = true;
         _list.MultiSelect = true;
         _list.HideSelection = false;
-        _list.BorderStyle = BorderStyle.FixedSingle;
+        _list.BorderStyle = BorderStyle.None;
+        _list.BackColor = Theme.P.Panel;
+        _list.ForeColor = Theme.P.Text;
+        _list.HandleCreated += (_, _) => Theme.DarkScroll(_list);
+        // thin border around the list in the theme's color
+        _listHost.Padding = new Padding(1);
+        _listHost.BackColor = Theme.P.Border;
         _list.ContextMenuStrip = _menu;
         // double-click: program card (with "Обновить" inside when there is an update)
         _list.DoubleClick += async (_, _) =>
@@ -474,25 +584,39 @@ public sealed class MainForm : Form
         {
             if (e.Column == _chkColumn) ToggleAllChecks();
             else if (e.Column == 3 && _view == View.Programs && _filter == Filter.All) ShowStatusFilter();
-            else if (e.Column != _btnColumn) SortBy(e.Column);
+            else if (e.Column != _btnColumn && e.Column != _moreColumn) SortBy(e.Column);
         };
         // "Обновить" button inside each row (last column), drawn by us.
         _list.OwnerDraw = true;
         _list.DrawColumnHeader += (_, e) =>
         {
-            if (_view != View.Programs || e.ColumnIndex != 3 || _filter != Filter.All) { e.DrawDefault = true; return; }
-            // "Статус" + filter triangle at the right edge (blue when a filter is on)
-            e.DrawBackground();
+            // all headers drawn in the theme colors; "Статус" gets the filter triangle on the right
+            var p = Theme.P;
             var g = e.Graphics;
-            var tr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(6), e.Bounds.Y, e.Bounds.Width - LogicalToDeviceUnits(30), e.Bounds.Height);
-            TextRenderer.DrawText(g, e.Header?.Text ?? "", _list.Font, tr, SystemColors.ControlText,
+            using (var bg = new SolidBrush(p.Panel)) g.FillRectangle(bg, e.Bounds);
+            using (var ln = new Pen(p.Border))
+            {
+                g.DrawLine(ln, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+                g.DrawLine(ln, e.Bounds.Right - 1, e.Bounds.Top + LogicalToDeviceUnits(7), e.Bounds.Right - 1, e.Bounds.Bottom - LogicalToDeviceUnits(8));
+            }
+            if (_view == View.Programs && e.ColumnIndex == _chkColumn)
+            {
+                var acts = _state.Actionable.ToList();
+                bool all = acts.Count > 0 && acts.All(i => !_unchecked.Contains(i.Id));
+                DrawBox(g, e.Bounds, all ? 1 : acts.Count > 0 ? 0 : -1);
+                return;
+            }
+            bool statusCol = _view == View.Programs && e.ColumnIndex == 3 && _filter == Filter.All;
+            var tr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(6), e.Bounds.Y,
+                e.Bounds.Width - LogicalToDeviceUnits(statusCol ? 30 : 10), e.Bounds.Height);
+            TextRenderer.DrawText(g, e.Header?.Text ?? "", _list.Font, tr, p.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (!statusCol) return;
             bool on = _hiddenStatuses.Count > 0;
-            // a real drawn triangle, bigger than a text arrow
             int w = LogicalToDeviceUnits(11), h = LogicalToDeviceUnits(7);
             int x = e.Bounds.Right - LogicalToDeviceUnits(10) - w, y = e.Bounds.Y + (e.Bounds.Height - h) / 2;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var tri = new SolidBrush(on ? Accent : Color.FromArgb(120, 125, 135));
+            using var tri = new SolidBrush(on ? Accent : p.Muted);
             g.FillPolygon(tri, new[] { new Point(x, y), new Point(x + w, y), new Point(x + w / 2, y + h) });
         };
         _list.DrawItem += (_, _) => { };
@@ -501,6 +625,19 @@ public sealed class MainForm : Form
         {
             if (_btnColumn < 0 || e.Button != MouseButtons.Left) return;
             var hit = _list.HitTest(e.Location);
+            if (hit.Item != null && hit.SubItem != null && hit.Item.SubItems.IndexOf(hit.SubItem) == _moreColumn)
+            {
+                // "…" = the same menu as a right click, under the button
+                if (!hit.Item.Selected)
+                {
+                    _list.SelectedItems.Clear();
+                    hit.Item.Selected = true;
+                }
+                hit.Item.Focused = true;
+                var sb = hit.SubItem.Bounds;
+                _menu.Show(_list, new Point(sb.Right, sb.Bottom), ToolStripDropDownDirection.BelowLeft);
+                return;
+            }
             if (hit.Item?.Tag is ProgramRow cr && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _chkColumn && Checkable(cr))
             {
@@ -530,7 +667,7 @@ public sealed class MainForm : Form
         // bottom progress bar (like UniGetUI): current program, phase, percent
         _progress.Dock = DockStyle.Bottom;
         _progress.Height = 56;
-        _progress.BackColor = Color.White;
+        _progress.BackColor = Theme.P.Panel;
         _progress.Padding = new Padding(12, 9, 14, 9);
         _progress.Visible = false;
         _progIcon.Dock = DockStyle.Left;
@@ -555,6 +692,45 @@ public sealed class MainForm : Form
         _progress.Controls.Add(_progIcon);
         var progGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
 
+        // status bar: how the last check went, when the next one is; autocheck interval on the right
+        _statusBar.Dock = DockStyle.Bottom;
+        _statusBar.Height = 36;
+        _statusBar.BackColor = Theme.P.Panel;
+        _statusBar.Padding = new Padding(10, 1, 12, 1);
+        _statusBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.P.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _statusBar.Width - 1, _statusBar.Height - 1);
+        };
+        _sbIcon.Dock = DockStyle.Left;
+        _sbIcon.Width = 24;
+        _sbIcon.SizeMode = PictureBoxSizeMode.CenterImage;
+        _sbText.Dock = DockStyle.Left;
+        _sbText.AutoSize = true;
+        _sbText.TextAlign = ContentAlignment.MiddleLeft;
+        _sbText.ForeColor = Theme.P.Text;
+        _sbNext.Dock = DockStyle.Fill;
+        _sbNext.TextAlign = ContentAlignment.MiddleLeft;
+        _sbNext.AutoEllipsis = true;
+        _sbNext.ForeColor = Muted;
+        _sbClock.Dock = DockStyle.Right;
+        _sbClock.Width = 24;
+        _sbClock.SizeMode = PictureBoxSizeMode.CenterImage;
+        _sbClock.Image = Theme.Icon("clock", LogicalToDeviceUnits(16), Muted);
+        _sbAuto.Dock = DockStyle.Right;
+        _sbAuto.AutoSize = true;
+        _sbAuto.TextAlign = ContentAlignment.MiddleRight;
+        _sbAuto.ForeColor = Theme.P.Text;
+        _sbAuto.Cursor = Cursors.Hand;
+        _sbAuto.Click += (_, _) => ShowIntervalMenu();
+        _sbClock.Click += (_, _) => ShowIntervalMenu();
+        _statusBar.Controls.Add(_sbNext);
+        _statusBar.Controls.Add(_sbText);
+        _statusBar.Controls.Add(_sbIcon);
+        _statusBar.Controls.Add(_sbClock);
+        _statusBar.Controls.Add(_sbAuto);
+        var statusGap = new Panel { Dock = DockStyle.Bottom, Height = 10 };
+
         // Dock: last added is placed first.
         // the list and, over it, the "checking…" overlay
         _listHost.Controls.Add(_list);
@@ -570,6 +746,8 @@ public sealed class MainForm : Form
         main.Controls.Add(_about);
         main.Controls.Add(progGap);
         main.Controls.Add(_progress);
+        main.Controls.Add(statusGap);
+        main.Controls.Add(_statusBar);
         main.Controls.Add(spacer);
         main.Controls.Add(_banner);
         main.Controls.Add(_toolbar);
@@ -590,12 +768,15 @@ public sealed class MainForm : Form
             b.BackColor = Accent;
             b.ForeColor = Color.White;
             b.FlatAppearance.BorderSize = 0;
+            b.FlatAppearance.MouseOverBackColor = Theme.IsDark ? Color.FromArgb(70, 150, 255) : Color.FromArgb(12, 84, 174);
             b.Font = new Font("Segoe UI Semibold", 9.75f);
         }
         else
         {
-            b.BackColor = Color.White;
-            b.FlatAppearance.BorderColor = Color.FromArgb(201, 205, 212);
+            b.BackColor = Theme.P.Panel;
+            b.ForeColor = Theme.P.Text;
+            b.FlatAppearance.BorderColor = Theme.P.Border;
+            b.FlatAppearance.MouseOverBackColor = Theme.P.Hover;
         }
     }
 
@@ -604,9 +785,8 @@ public sealed class MainForm : Form
     void ApplyTexts()
     {
         Text = Loc.T("app_title");
-        _btnCheck.Text = Loc.T("btn_check");
+        _btnCheck.Text = Loc.T("btn_check_short");
         _btnUpdateAll.Text = Loc.T("btn_update_all");
-        _btnLang.Text = Loc.Lang == "ru" ? "RO" : "RU";
         _search.PlaceholderText = Loc.T("search");
         _bannerButton.Text = Loc.T("btn_self_update");
         BuildSettings();
@@ -621,34 +801,36 @@ public sealed class MainForm : Form
         _state.Settings.Save();
         ApplyTexts();
         ShowView(_view);
+        SizeHeaderButtons();
         _tray.LanguageChanged();
     }
 
     void ShowView(View v)
     {
         // coming back to "Программы" from another section always opens the "Все" tab
-        if (v == View.Programs && _view != View.Programs && _filterButtons.Count > 0)
-        {
-            _filter = Filter.All;
-            _filterButtons[Filter.All].Checked = true;
-        }
+        if (v == View.Programs && _view != View.Programs) _filter = Filter.All;
         if (_columnsDirty) { _columnsDirty = false; _state.Settings.Save(); }
         _view = v;
         foreach (var (k, b) in _navButtons)
         {
-            b.BackColor = k == v ? NavSel : Color.White;
-            b.FlatAppearance.BorderColor = k == v ? Color.FromArgb(184, 196, 216) : Color.FromArgb(201, 205, 212);
-            b.Font = new Font(k == v ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
+            bool on = k == v;
+            b.BackColor = on ? NavSel : NavBg;
+            b.Font = new Font(on ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
+            b.Image = Theme.Icon(NavGlyph(k), LogicalToDeviceUnits(18), on ? Accent : Muted);
         }
         bool settings = v is View.Settings or View.About;
-        _btnSettings.BackColor = v == View.Settings ? NavSel : Color.White;
+        bool programs = v == View.Programs;
+        _hdrIcon.Visible = programs;
+        _title.Left = programs ? LogicalToDeviceUnits(44) : 0;
+        _sub.Left = programs ? LogicalToDeviceUnits(46) : LogicalToDeviceUnits(2);
+        _btnCheck.Visible = programs;
         if (settings && _wgLabel != null && _wingetStatus != null) _wgLabel.Text = _wingetStatus;
         _settings.Visible = v == View.Settings;
         _about.Visible = v == View.About;
         _list.Visible = !settings;
         _listHost.Visible = !settings;
         _toolbar.Visible = !settings && v != View.Log;
-        _search.Visible = v == View.Programs;
+        _searchBox.Visible = v == View.Programs;
         _btnUpdateAll.Visible = v == View.Programs;
 
         _list.BeginUpdate();
@@ -660,7 +842,7 @@ public sealed class MainForm : Form
         switch (v)
         {
             case View.Programs:
-                AddCols(("col_name", 330), ("col_installed", 120), ("col_available", 120), ("col_status", 230), ("col_source", 130), ("col_action", 112), ("col_check", 34));
+                AddCols(("col_name", 320), ("col_installed", 130), ("col_available", 130), ("col_status", 220), ("col_source", 110), ("col_action", 104), ("col_check", 34), ("col_action", 34));
                 _list.Columns[6].DisplayIndex = 0;   // the checkbox column is shown first, on the left
                 break;
             case View.Log:
@@ -669,6 +851,7 @@ public sealed class MainForm : Form
         }
         _btnColumn = v == View.Programs ? 5 : -1;
         _chkColumn = v == View.Programs ? 6 : -1;
+        _moreColumn = v == View.Programs ? 7 : -1;
         // the user's own widths for this view, if he changed them before
         if (_state.Settings.ColumnWidths.TryGetValue(v.ToString(), out var widths) && widths.Length == _list.Columns.Count)
             for (int i = 0; i < widths.Length; i++)
@@ -707,19 +890,28 @@ public sealed class MainForm : Form
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
         SetNav(View.About, "nav_about", null);
+        SetNav(View.Settings, "nav_settings", null);
         // with a search: "visible / total" on each tab
         var q = _search.Text.Trim();
         bool searching = q.Length > 0;
         bool M(ProgramRow r) => r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
         string N(int total, Func<ProgramRow, bool> inTab) =>
             searching ? $"{_rows.Count(r => inTab(r) && M(r))}/{total}" : total.ToString();
-        _filterButtons[Filter.All].Text = Loc.F("flt_all", N(_rows.Count - ign,
-            r => r.Status != RowStatus.Ignored && !_hiddenStatuses.Contains(r.Status)));
-        _filterButtons[Filter.Updates].Text = Loc.F("flt_updates", N(upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate));
-        _filterButtons[Filter.Unknown].Text = Loc.F("flt_unknown", N(unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned));
-        _filterButtons[Filter.Ignored].Text = Loc.F("flt_ignored", N(ign, r => r.Status == RowStatus.Ignored));
-
-        _navFooter.Text = _state.NextCheck is { } n ? Loc.F("next_check", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm")) : "";
+        int latest = _rows.Count(r => r.Status == RowStatus.Latest);
+        void Card(Filter f, int total, Func<ProgramRow, bool> inTab, string key)
+        {
+            var c = _cards[f];
+            c.Number = N(total, inTab);
+            c.Caption = Loc.T(key);
+            c.Active = _filter == f;
+            c.Invalidate();
+            _tips.SetToolTip(c, Loc.T("card_tip"));
+        }
+        Card(Filter.Updates, upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate, "card_updates");
+        Card(Filter.Latest, latest, r => r.Status == RowStatus.Latest, "card_latest");
+        Card(Filter.Unknown, unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned, "card_unknown");
+        Card(Filter.Ignored, ign, r => r.Status == RowStatus.Ignored, "card_ignored");
+        UpdateStatusBar();
 
         _title.Text = _view switch
         {
@@ -788,6 +980,7 @@ public sealed class MainForm : Form
         IEnumerable<ProgramRow> tab = _filter switch
         {
             Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
+            Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
             Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
             Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
             _ => _rows.Where(r => r.Status != RowStatus.Ignored),
@@ -981,21 +1174,99 @@ public sealed class MainForm : Form
         if (!ReferenceEquals(_progIcon.Image, img)) _progIcon.Image = img;
     }
 
+    readonly Panel _statusBar = new();
+    readonly PictureBox _sbIcon = new();
+    readonly Label _sbText = new();
+    readonly Label _sbNext = new();
+    readonly PictureBox _sbClock = new();
+    readonly Label _sbAuto = new();
+    string _sbIconKey = "";
+
+    void UpdateStatusBar()
+    {
+        var p = Theme.P;
+        string icon, text, next = "";
+        Color color;
+        if (_state.Checking)
+        {
+            icon = "refresh"; color = Accent; text = Loc.T("sb_checking");
+        }
+        else
+        {
+            if (_state.LastError != null) { icon = "close"; color = Red; text = Loc.T("sb_failed"); }
+            else if (_state.LastCheckDuration is { } d)
+            {
+                icon = "check"; color = Green;
+                text = Loc.F("sb_done", $"{(int)d.TotalMinutes:00}:{d.Seconds:00}");
+            }
+            else if (_state.Settings.LastCheck is { } t)
+            {
+                icon = "check"; color = Green;
+                text = Loc.F("sb_last", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
+            }
+            else { icon = "clock"; color = Muted; text = Loc.T("sb_never"); }
+            if (_state.NextCheck is { } n)
+                next = "·  " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
+        }
+        var key = icon + color.ToArgb();
+        if (key != _sbIconKey)
+        {
+            _sbIconKey = key;
+            _sbIcon.Image = Theme.Icon(icon, LogicalToDeviceUnits(16), color, 2.4f);
+        }
+        _sbText.Text = text + "  ";
+        _sbNext.Text = next;
+        _sbAuto.Text = Loc.T("sb_auto") + " " + IntervalText(_state.Settings.CheckIntervalHours) + "  ▾";
+    }
+
+    static string IntervalText(int h) => h switch
+    {
+        1 => Loc.T("sb_every_1h"),
+        24 => Loc.T("sb_daily"),
+        168 => Loc.T("sb_weekly"),
+        _ => Loc.F("sb_every_h", h),
+    };
+
+    /// <summary>Click on "Автопроверка: …" — pick how often DSU checks by itself.</summary>
+    void ShowIntervalMenu()
+    {
+        var s = _state.Settings;
+        var hours = new List<int> { 1, 2, 3, 6, 12, 24, 168 };
+        if (!hours.Contains(s.CheckIntervalHours)) { hours.Add(s.CheckIntervalHours); hours.Sort(); }
+        var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
+        foreach (var h in hours)
+        {
+            var it = new ToolStripMenuItem(IntervalText(h)) { Checked = h == s.CheckIntervalHours };
+            it.Click += (_, _) =>
+            {
+                s.CheckIntervalHours = h;
+                s.Save();
+                _tray.Reschedule();   // also refreshes the window
+                BuildSettings();      // the number in Settings follows
+            };
+            menu.Items.Add(it);
+        }
+        menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
+        menu.Show(_sbAuto, new Point(_sbAuto.Width, 0), ToolStripDropDownDirection.AboveLeft);
+    }
+
     void SetNav(View v, string key, int? count)
     {
         var b = _navButtons[v];
-        b.Text = count is int c && c > 0 ? $"{Loc.T(key)}   {c}" : Loc.T(key);
+        b.Text = "  " + Loc.T(key);
+        int n = count ?? 0;
+        if (!_navBadge.TryGetValue(v, out var old) || old != n) { _navBadge[v] = n; b.Invalidate(); }
     }
 
     void RefreshBanner()
     {
         string? text = null;
-        Color back = Color.FromArgb(232, 240, 252), fore = Color.FromArgb(14, 60, 120);
+        Color back = Theme.P.AccentSoft, fore = Theme.IsDark ? Theme.P.Text : Color.FromArgb(14, 60, 120);
         bool button = false;
         if (_state.LastError != null)
         {
             text = _state.LastError;
-            back = Color.FromArgb(253, 232, 232); fore = Red;
+            back = Theme.P.RedBg; fore = Red;
         }
         else if (_state.NewDsu != null)
         {
@@ -1023,6 +1294,7 @@ public sealed class MainForm : Form
                 IEnumerable<ProgramRow> list = _filter switch
                 {
                     Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
+                    Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
                     Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
@@ -1036,7 +1308,7 @@ public sealed class MainForm : Form
                     var source = pr.SourceText ?? Choco.SourceName(pr.Item?.Source) ?? (pr.Status == RowStatus.Latest ? "winget" : "");
                     if (pr.Item?.AltSource is { } alt) source += " +" + Choco.SourceName(alt);
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
-                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "", "" })
+                    var row = new ListViewItem(new[] { pr.Name, pr.Installed, pr.Available, status, source, "", "", "" })
                     {
                         Tag = pr,
                         ImageKey = ImageFor(pr.IconKey, pr.Name),
@@ -1195,53 +1467,116 @@ public sealed class MainForm : Form
     void UpdateUpdateAllButton()
     {
         int total = _state.Actionable.Count(), chosen = Chosen().Count();
-        _btnUpdateAll.Text = chosen < total ? Loc.F("btn_update_sel_n", chosen) : Loc.T("btn_update_all");
+        _btnUpdateAll.Text = chosen < total ? Loc.F("btn_update_sel_n", chosen) : total > 0 ? $"{Loc.T("btn_update_all")} ({total})" : Loc.T("btn_update_all");
         _btnUpdateAll.Enabled = !(_state.Checking || _state.JobRunning) && chosen > 0;
+        InvalidateHeader();   // the "tick all" box in the header
+    }
+
+    int _moreColumn = -1;
+    Font? _pillFont;
+
+    Color RowBack(DrawListViewSubItemEventArgs e) =>
+        e.Item != null && e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor;
+
+    bool RowSelected(DrawListViewSubItemEventArgs e) => e.Item != null && e.Item.Selected && _list.Focused;
+
+    /// <summary>Our own checkbox: 1 ticked, 0 empty, -1 disabled (gray).</summary>
+    void DrawBox(Graphics g, Rectangle cell, int state)
+    {
+        var p = Theme.P;
+        int s = LogicalToDeviceUnits(15);
+        var r = new Rectangle(cell.X + (cell.Width - s) / 2, cell.Y + (cell.Height - s) / 2, s, s);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var path = RoundRect(r, LogicalToDeviceUnits(3));
+        if (state == 1)
+        {
+            using (var fill = new SolidBrush(Accent)) g.FillPath(fill, path);
+            Theme.Glyph(g, "check", Rectangle.Inflate(r, -1, -1), Color.White, 3f);
+        }
+        else
+        {
+            using (var fill = new SolidBrush(p.Panel)) g.FillPath(fill, path);
+            var border = state == 0 ? p.Muted : Color.FromArgb(Theme.IsDark ? 120 : 90, p.Gray);
+            using var pen = new Pen(border);
+            g.DrawPath(pen, path);
+        }
     }
 
     void DrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
+        var g = e.Graphics;
         if (e.ColumnIndex == _chkColumn && e.Item?.Tag is ProgramRow cr)
         {
-            using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
-                e.Graphics.FillRectangle(bg, e.Bounds);
+            using (var bg = new SolidBrush(RowBack(e))) g.FillRectangle(bg, e.Bounds);
             // every row has a box; only rows with an update can be ticked, the rest are gray (disabled)
-            var glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal);
-            var pt = new Point(e.Bounds.X + (e.Bounds.Width - glyph.Width) / 2, e.Bounds.Y + (e.Bounds.Height - glyph.Height) / 2);
-            var state = !Checkable(cr) ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedDisabled
-                : _unchecked.Contains(cr.Item!.Id) ? System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal
-                : System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal;
-            CheckBoxRenderer.DrawCheckBox(e.Graphics, pt, state);
+            DrawBox(g, e.Bounds, !Checkable(cr) ? -1 : _unchecked.Contains(cr.Item!.Id) ? 0 : 1);
+            return;
+        }
+        if (e.ColumnIndex == _moreColumn && e.Item?.Tag is ProgramRow)
+        {
+            using (var bg = new SolidBrush(RowBack(e))) g.FillRectangle(bg, e.Bounds);
+            int s = LogicalToDeviceUnits(18);
+            var r = new Rectangle(e.Bounds.X + (e.Bounds.Width - s) / 2, e.Bounds.Y + (e.Bounds.Height - s) / 2, s, s);
+            Theme.Glyph(g, "dots", r, RowSelected(e) ? SystemColors.HighlightText : Muted, 2f);
+            return;
+        }
+        if (e.ColumnIndex == 3 && _view == View.Programs && e.Item?.Tag is ProgramRow sr)
+        {
+            // status: red "pill" for an update, colored text for the rest
+            using (var bg = new SolidBrush(RowBack(e))) g.FillRectangle(bg, e.Bounds);
+            var (text, color, _) = StatusOf(sr);
+            bool sel = RowSelected(e);
+            bool pill = !sel && text.StartsWith("↑") && color == Red;
+            var font = _list.Font;
+            if (pill)
+            {
+                _pillFont ??= new Font("Segoe UI Semibold", _list.Font.Size);
+                font = _pillFont;
+                int tw = TextRenderer.MeasureText(text, font).Width;
+                int h = Math.Min(e.Bounds.Height - 2, LogicalToDeviceUnits(22));
+                var pr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(3), e.Bounds.Y + (e.Bounds.Height - h) / 2,
+                    Math.Min(tw + LogicalToDeviceUnits(14), e.Bounds.Width - LogicalToDeviceUnits(6)), h);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var path = RoundRect(pr, h / 2);
+                using var fill = new SolidBrush(Theme.P.RedBg);
+                g.FillPath(fill, path);
+                TextRenderer.DrawText(g, text, font, pr, Red,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                return;
+            }
+            var tr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(6), e.Bounds.Y, e.Bounds.Width - LogicalToDeviceUnits(8), e.Bounds.Height);
+            TextRenderer.DrawText(g, text, font, tr, sel ? SystemColors.HighlightText : color,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             return;
         }
         string? webUrl = null;
         UpdateItem? it = null;
-        if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr)
+        if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr2)
         {
-            if (pr.Status == RowStatus.Update || (pr.Status == RowStatus.SelfUpdate && pr.Item != null)) it = pr.Item;
-            else if (pr.Status == RowStatus.WebUpdate || (pr.Status == RowStatus.SelfUpdate && pr.Item == null)) webUrl = pr.WebUrl;
+            if (pr2.Status == RowStatus.Update || (pr2.Status == RowStatus.SelfUpdate && pr2.Item != null)) it = pr2.Item;
+            else if (pr2.Status == RowStatus.WebUpdate || (pr2.Status == RowStatus.SelfUpdate && pr2.Item == null)) webUrl = pr2.WebUrl;
         }
         if (it == null && webUrl == null)
         {
             e.DrawDefault = true;
             return;
         }
-        var g = e.Graphics;
-        using (var bg = new SolidBrush(e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor))
+        using (var bg = new SolidBrush(RowBack(e)))
             g.FillRectangle(bg, e.Bounds);
         if (it != null && !CanUpdate(it)) return;
 
-        int h = Math.Min(e.Bounds.Height - 4, LogicalToDeviceUnits(24));
-        var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - h) / 2, e.Bounds.Width - 14, h);
+        // "Обновить" / "Сайт ↗": a small blue outlined button
+        int bh = Math.Min(e.Bounds.Height - 4, LogicalToDeviceUnits(24));
+        var br = new Rectangle(e.Bounds.X + 6, e.Bounds.Y + (e.Bounds.Height - bh) / 2, e.Bounds.Width - 14, bh);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var path = RoundRect(r, LogicalToDeviceUnits(4)))
-        using (var fill = new SolidBrush(Color.White))
-        using (var pen = new Pen(Color.FromArgb(201, 205, 212)))
+        using (var path = RoundRect(br, LogicalToDeviceUnits(5)))
+        using (var fill = new SolidBrush(Theme.P.Panel))
+        using (var pen = new Pen(Accent))
         {
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : "btn_site"), _list.Font, r, Color.FromArgb(27, 29, 33),
+        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : "btn_site"), _list.Font, br, Accent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
@@ -1615,6 +1950,31 @@ public sealed class MainForm : Form
         };
         p.Controls.Add(lang);
 
+        // theme
+        p.Controls.Add(Caption("set_theme"));
+        var themeKeys = new[] { "system", "light", "dark" };
+        var theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+        theme.Items.AddRange(new object[] { Loc.T("theme_system"), Loc.T("theme_light"), Loc.T("theme_dark") });
+        theme.SelectedIndex = Math.Max(0, Array.IndexOf(themeKeys, s.Theme));
+        p.Controls.Add(theme);
+        var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        var themeNote = new Label { Text = Loc.T("theme_restart"), AutoSize = true, ForeColor = Orange, Margin = new Padding(0, 9, 10, 0) };
+        var themeBtn = new Button { Text = Loc.T("btn_restart") };
+        StyleButton(themeBtn, primary: false);
+        themeBtn.Margin = new Padding(0);
+        themeBtn.Click += (_, _) => Restart();
+        themeRow.Controls.Add(themeNote);
+        themeRow.Controls.Add(themeBtn);
+        bool WouldBeDark(string k) => k == "dark" || (k == "system" && Theme.WindowsAppsDark());
+        themeRow.Visible = WouldBeDark(s.Theme) != Theme.IsDark;
+        theme.SelectedIndexChanged += (_, _) =>
+        {
+            s.Theme = themeKeys[theme.SelectedIndex];
+            s.Save();
+            themeRow.Visible = WouldBeDark(s.Theme) != Theme.IsDark;
+        };
+        p.Controls.Add(themeRow);
+
         // ✕ behaviour
         p.Controls.Add(Caption("set_close"));
         var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
@@ -1771,6 +2131,7 @@ public sealed class MainForm : Form
         p.Controls.Add(new Label { Text = Loc.F("set_data", Settings.DataDir), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
         p.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 0, 0) });
 
+        Theme.Apply(p);
         if (parent != null)
         {
             int idx = parent.Controls.GetChildIndex(_settings);
@@ -1839,6 +2200,7 @@ public sealed class MainForm : Form
         p.Controls.Add(Link("claude.ai", "https://claude.ai"));
         p.Controls.Add(new Label { Text = "© 2026 DIMEX · Chișinău", AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
 
+        Theme.Apply(p);
         if (parent != null)
         {
             int idx = parent.Controls.GetChildIndex(_about);
@@ -1848,6 +2210,22 @@ public sealed class MainForm : Form
             parent.Controls.SetChildIndex(p, idx);
         }
         _about = p;
+    }
+
+    /// <summary>Starts a new DSU (it waits for this one to close) and exits — for the theme change.</summary>
+    void Restart()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            SaveWindow();
+            Process.Start(new ProcessStartInfo(exe, "--restart") { UseShellExecute = false });
+            _tray.ExitApp();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     async Task ExportBundle()
@@ -1908,4 +2286,68 @@ public sealed class MainForm : Form
 public sealed class BufferedListView : ListView
 {
     public BufferedListView() { DoubleBuffered = true; }
+}
+
+/// <summary>A card at the top of the list: icon in a circle, a number, a caption. Click = filter.</summary>
+public sealed class StatCard : Control
+{
+    public string Glyph { get; set; } = "";
+    public string Number { get; set; } = "";
+    public string Caption { get; set; } = "";
+    public Color IconColor { get; set; }
+    public Color IconBack { get; set; }
+    public bool Active { get; set; }
+    bool _hover;
+
+    public StatCard()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float rad)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var p = Theme.P;
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? p.Bg);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var path = Round(r, 9 * k))
+        {
+            using var fill = new SolidBrush(Active ? p.AccentSoft : _hover ? p.Hover : p.Panel);
+            g.FillPath(fill, path);
+            using var pen = new Pen(Active ? p.Accent : p.Border, Active ? 1.5f * k : 1f);
+            g.DrawPath(pen, path);
+        }
+        int d = (int)(40 * k);
+        var c = new Rectangle((int)(14 * k), (Height - d) / 2, d, d);
+        using (var b = new SolidBrush(IconBack)) g.FillEllipse(b, c);
+        int gs = (int)(20 * k);
+        Theme.Glyph(g, Glyph, new Rectangle(c.X + (d - gs) / 2, c.Y + (d - gs) / 2, gs, gs), IconColor, 2.2f);
+
+        int tx = c.Right + (int)(12 * k);
+        using var big = new Font("Segoe UI Semibold", 15f);
+        using var small = new Font("Segoe UI", 9.25f);
+        int hBig = TextRenderer.MeasureText("0", big).Height, hSmall = TextRenderer.MeasureText("A", small).Height;
+        int top = (Height - hBig - hSmall + (int)(2 * k)) / 2;
+        var flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+        TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), p.Text, flags);
+        TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, top + hBig - (int)(2 * k), Width - tx - (int)(8 * k), hSmall), p.Muted, flags);
+    }
 }

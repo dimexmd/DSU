@@ -3,6 +3,12 @@ namespace DSU;
 /// <summary>"Указать источник…": GitHub repository or a web page with the version, checked right away.</summary>
 public sealed class SourceDialog : Form
 {
+    protected override void OnLoad(EventArgs e)
+    {
+        Theme.Apply(this);
+        base.OnLoad(e);
+    }
+
     readonly RadioButton _github = new() { AutoSize = true };
     readonly RadioButton _page = new() { AutoSize = true };
     readonly TextBox _url = new() { Width = 520 };
