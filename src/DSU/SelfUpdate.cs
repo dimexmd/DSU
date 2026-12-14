@@ -44,7 +44,13 @@ public static class SelfUpdate
 
     public enum CheckResult { NewVersion, UpToDate, NoReleases }
 
-    static readonly System.Text.RegularExpressions.Regex TagVer = new(@"^v?(\d+)\.(\d+)\.(\d+)");
+    static readonly System.Text.RegularExpressions.Regex TagVer = new(@"^v?(\d+)\.(\d+)\.(\d+)(?:-test\.(\d+))?");
+
+    /// <summary>The 4th number orders builds of one version: test.N = N, the release itself = above any test.</summary>
+    const int StableRank = 1_000_000;
+
+    static int CurrentRank =>
+        Build.StartsWith("test") && int.TryParse(new string(Build.Where(char.IsDigit).ToArray()), out var n) ? n : StableRank;
 
     /// <summary>
     /// Looks at the releases of dimexmd/dsu. With <paramref name="includeTest"/> test builds
@@ -65,7 +71,8 @@ public static class SelfUpdate
             var tag = r.GetProperty("tag_name").GetString() ?? "";
             var m = TagVer.Match(tag);
             if (!m.Success) continue;
-            var ver = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value));
+            int rank = m.Groups[4].Success ? int.Parse(m.Groups[4].Value) : StableRank;
+            var ver = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), rank);
             string? asset = null;
             foreach (var a in r.GetProperty("assets").EnumerateArray())
                 if (string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase))
@@ -74,7 +81,8 @@ public static class SelfUpdate
             if (best == null || ver > best.Version) best = new Release(ver, tag, asset, page);
         }
         if (best == null) return (CheckResult.NoReleases, null);
-        var cur = new Version(Current.Major, Current.Minor, Math.Max(0, Current.Build));
+        // 1.1.0-test.25 → test.26 → 1.1.0 → 1.1.1-test.1 …
+        var cur = new Version(Current.Major, Current.Minor, Math.Max(0, Current.Build), CurrentRank);
         return best.Version > cur ? (CheckResult.NewVersion, best) : (CheckResult.UpToDate, null);
     }
 
