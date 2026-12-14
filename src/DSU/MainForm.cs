@@ -514,22 +514,25 @@ public sealed class MainForm : Form
         for (int i = 0; i < 5; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         var pal = Theme.P;
-        var defs = new (Filter f, string glyph, Color fg, Color bg)[]
+        bool dk = Theme.IsDark;
+        Color C(string hex) => ColorTranslator.FromHtml(hex);
+        // icon color, circle, card background, card border — each card in its own tint
+        var defs = new (Filter f, string glyph, Color fg, Color bg, Color card, Color edge)[]
         {
-            (Filter.All, "grid", pal.Text, Theme.IsDark ? pal.Hover : pal.Bg),
-            (Filter.Updates, "down", pal.Accent, pal.AccentSoft),
-            (Filter.Latest, "check", pal.Green, pal.GreenBg),
-            (Filter.Unknown, "question", pal.Accent, pal.AccentSoft),
-            (Filter.Ignored, "eyeoff", pal.Gray, Theme.IsDark ? pal.Hover : pal.Bg),
+            (Filter.All, "grid", C(dk ? "#c9d3e3" : "#334155"), C(dk ? "#243149" : "#e8ecf2"), C(dk ? "#18243a" : "#f4f6f9"), C(dk ? "#2c3b58" : "#cfd6e0")),
+            (Filter.Updates, "down", C(dk ? "#ff8a7a" : "#c42b1c"), C(dk ? "#4a2026" : "#fde3df"), C(dk ? "#2a1b24" : "#fff4f2"), C(dk ? "#5a2a31" : "#f3b9b0")),
+            (Filter.Latest, "check", C(dk ? "#4cc38a" : "#0d7a3e"), C(dk ? "#173a2a" : "#d7f1e1"), C(dk ? "#14261f" : "#f1faf4"), C(dk ? "#1f4a35" : "#a9dcbd")),
+            (Filter.Unknown, "question", C(dk ? "#5aa0ff" : "#0f62c9"), C(dk ? "#16325c" : "#dbe8fc"), C(dk ? "#132540" : "#f2f7ff"), C(dk ? "#1f4073" : "#b3cdf3")),
+            (Filter.Ignored, "eyeoff", C(dk ? "#8b96a8" : "#6b6f78"), C(dk ? "#232e40" : "#e9eaed"), C(dk ? "#161f2e" : "#f7f7f8"), C(dk ? "#2a3549" : "#d3d5da")),
         };
         for (int i = 0; i < defs.Length; i++)
         {
-            var (f, glyph, fg, bg) = defs[i];
+            var (f, glyph, fg, bg, cardBg, edge) = defs[i];
             var card = new StatCard
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, i < defs.Length - 1 ? 10 : 0, 12),
-                Glyph = glyph, IconColor = fg, IconBack = bg,
+                Glyph = glyph, IconColor = fg, IconBack = bg, CardBack = cardBg, CardEdge = edge,
             };
             card.Click += (_, _) =>
             {
@@ -1212,7 +1215,9 @@ public sealed class MainForm : Form
                         ImageKey = ImageFor(pr.IconKey, pr.Name),
                         UseItemStyleForSubItems = false,
                     };
-                    foreach (ListViewItem.ListViewSubItem sub in row.SubItems) sub.ForeColor = dim ? Gray : ForeColor;
+                    var back = pr.Status is RowStatus.Update or RowStatus.WebUpdate ? Theme.P.Selection.Blend(Theme.P.Panel)
+                        : rows.Count % 2 == 1 ? Zebra : Theme.P.Panel;
+                    foreach (ListViewItem.ListViewSubItem sub in row.SubItems) { sub.ForeColor = dim ? Gray : ForeColor; sub.BackColor = back; }
                     row.SubItems[3].ForeColor = color;
                     rows.Add(row);
                 }
@@ -1257,7 +1262,7 @@ public sealed class MainForm : Form
     void EnsureImages()
     {
         if (_images != null && _imagesVersion == _state.IconsVersion) return;
-        int px = LogicalToDeviceUnits(20);
+        int px = LogicalToDeviceUnits(24);   // bigger icons, taller rows
         var il = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(px, px) };
         foreach (var (k, b) in _state.IconsByKey) il.Images.Add(k, b);
         // Create the native image list right away: it copies the pictures now,
@@ -1385,7 +1390,10 @@ public sealed class MainForm : Form
     Font? _pillFont;
 
     Color RowBack(DrawListViewSubItemEventArgs e) =>
-        e.Item != null && e.Item.Selected && _list.Focused ? SystemColors.Highlight : _list.BackColor;
+        e.Item != null && e.Item.Selected && _list.Focused ? SystemColors.Highlight : e.SubItem?.BackColor ?? _list.BackColor;
+
+    /// <summary>Every second row is a shade darker.</summary>
+    static Color Zebra => Theme.IsDark ? Color.FromArgb(23, 34, 52) : Color.FromArgb(248, 249, 251);
 
     bool RowSelected(DrawListViewSubItemEventArgs e) => e.Item != null && e.Item.Selected && _list.Focused;
 
@@ -2248,6 +2256,10 @@ public sealed class StatCard : Control
     public Color IconBack { get; set; }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Active { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Color CardBack { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Color CardEdge { get; set; }
     bool _hover;
 
     public StatCard()
@@ -2282,9 +2294,11 @@ public sealed class StatCard : Control
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = Round(r, 9 * k))
         {
-            using var fill = new SolidBrush(Active ? p.AccentSoft : _hover ? p.Hover : p.Panel);
+            var back = CardBack.IsEmpty ? p.Panel : CardBack;
+            if (_hover && !Active) back = ControlPaint.Light(back, Theme.IsDark ? 0.1f : 0.5f);
+            using var fill = new SolidBrush(back);
             g.FillPath(fill, path);
-            using var pen = new Pen(Active ? p.Accent : p.Border, Active ? 1.5f * k : 1f);
+            using var pen = new Pen(Active ? p.Accent : CardEdge.IsEmpty ? p.Border : CardEdge, Active ? 2f * k : 1f);
             g.DrawPath(pen, path);
         }
         int d = (int)(40 * k);
@@ -2299,7 +2313,7 @@ public sealed class StatCard : Control
         int hBig = TextRenderer.MeasureText("0", big).Height, hSmall = TextRenderer.MeasureText("A", small).Height;
         int top = (Height - hBig - hSmall + (int)(2 * k)) / 2;
         var flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
-        TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), p.Text, flags);
+        TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), IconColor, flags);
         TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, top + hBig - (int)(2 * k), Width - tx - (int)(8 * k), hSmall), p.Muted, flags);
     }
 }

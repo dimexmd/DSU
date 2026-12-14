@@ -10,6 +10,13 @@ public sealed record Palette(
     Color Accent, Color AccentSoft, Color Red, Color RedBg, Color Green, Color GreenBg,
     Color Gray, Color Orange, Color Hover, Color Selection);
 
+public static class ColorExt
+{
+    /// <summary>Halfway between two colors.</summary>
+    public static Color Blend(this Color a, Color b, float k = 0.5f) =>
+        Color.FromArgb((int)(a.R * k + b.R * (1 - k)), (int)(a.G * k + b.G * (1 - k)), (int)(a.B * k + b.B * (1 - k)));
+}
+
 /// <summary>Light / dark theme: palette, dark title bar, menus and small line icons.</summary>
 public static class Theme
 {
