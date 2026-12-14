@@ -1841,60 +1841,50 @@ public sealed class MainForm : Form
         var parent = _settings.Parent;
         bool visible = _settings.Visible;
         var s = _state.Settings;
+        var page = new SettingsPage { Visible = visible, Dock = DockStyle.Fill, BackColor = Theme.P.Bg };
+        int W(int px) => LogicalToDeviceUnits(px);
 
-        var p = new FlowLayoutPanel
+        ComboBox Combo(int width, string[] items, int sel, Action<int> changed)
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(4, 8, 4, 8),
-            Visible = visible,
-        };
-
-        Label? srcNote = null;
-        Label Caption(string key) => new() { Text = Loc.T(key), AutoSize = true, Margin = new Padding(0, 14, 0, 4), Font = new Font("Segoe UI Semibold", 9.75f) };
-
-        // language
-        p.Controls.Add(Caption("set_lang"));
-        var lang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-        lang.Items.AddRange(new object[] { "Русский", "Română" });
-        lang.SelectedIndex = Loc.Lang == "ro" ? 1 : 0;
-        lang.SelectedIndexChanged += (_, _) =>
+            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = W(width) };
+            c.Items.AddRange(items.Cast<object>().ToArray());
+            c.SelectedIndex = Math.Clamp(sel, 0, items.Length - 1);
+            c.SelectedIndexChanged += (_, _) => changed(c.SelectedIndex);
+            return c;
+        }
+        SRow Tog(string title, string? sub, bool value, Action<bool> set)
         {
-            var l = lang.SelectedIndex == 1 ? "ro" : "ru";
-            if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
-        };
-        p.Controls.Add(lang);
+            var t = new ToggleSwitch { Checked = value };
+            t.CheckedChanged += (_, _) => { set(t.Checked); s.Save(); };
+            return new SRow(title, sub, t);
+        }
+        Button Btn(string text, Action click, bool first = false)
+        {
+            var b = new Button { Text = text };
+            StyleButton(b, false);
+            if (first) b.Margin = new Padding(0);
+            b.Click += (_, _) => click();
+            return b;
+        }
 
-        // theme
-        p.Controls.Add(Caption("set_theme"));
+        // ---- appearance
+        var look = new SettingsCard(Loc.T("sc_look"), "grid", Color.FromArgb(124, 58, 237), Color.FromArgb(239, 231, 253));
         var themeKeys = new[] { "system", "light", "dark" };
-        var theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-        theme.Items.AddRange(new object[] { Loc.T("theme_system"), Loc.T("theme_light"), Loc.T("theme_dark") });
-        theme.SelectedIndex = Math.Max(0, Array.IndexOf(themeKeys, s.Theme));
-        p.Controls.Add(theme);
-        var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-        var themeNote = new Label { Text = Loc.T("theme_restart"), AutoSize = true, ForeColor = Orange, Margin = new Padding(0, 9, 10, 0) };
-        var themeBtn = new Button { Text = Loc.T("btn_restart") };
-        StyleButton(themeBtn, primary: false);
-        themeBtn.Margin = new Padding(0);
-        themeBtn.Click += (_, _) => Restart();
-        themeRow.Controls.Add(themeNote);
-        themeRow.Controls.Add(themeBtn);
+        var themeNames = new[] { Loc.T("theme_system"), Loc.T("theme_light"), Loc.T("theme_dark") };
         bool WouldBeDark(string k) => k == "dark" || (k == "system" && Theme.WindowsAppsDark());
-        themeRow.Visible = WouldBeDark(s.Theme) != Theme.IsDark;
-        theme.SelectedIndexChanged += (_, _) =>
+        var restartBtn = Btn(Loc.T("btn_restart"), Restart, first: true);
+        var restartRow = new SRow(Loc.T("theme_restart"), null, restartBtn) { Shown = WouldBeDark(s.Theme) != Theme.IsDark };
+        restartRow.Title.ForeColor = Orange;
+        look.Add(new SRow(Loc.T("set_theme"), null, Combo(190, themeNames, Math.Max(0, Array.IndexOf(themeKeys, s.Theme)), i =>
         {
-            s.Theme = themeKeys[theme.SelectedIndex];
+            s.Theme = themeKeys[i];
             s.Save();
-            themeRow.Visible = WouldBeDark(s.Theme) != Theme.IsDark;
-        };
-        p.Controls.Add(themeRow);
-
-        // menu color: four small samples, applied at once
-        p.Controls.Add(Caption("set_navcolor"));
-        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+            restartRow.Shown = WouldBeDark(s.Theme) != Theme.IsDark;
+            page.Relayout();
+        })));
+        look.Add(restartRow);
+        look.Add(new SRow(Loc.T("set_navcolor"), null) { NoLine = true });
+        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
         foreach (var key in Theme.NavKeys)
         {
             var k = key;
@@ -1903,8 +1893,8 @@ public sealed class MainForm : Form
                 Style = Theme.Nav(k),
                 Label = Loc.T("navc_" + k),
                 Selected = s.NavColor == k,
-                Size = new Size(124, 104),
-                Margin = new Padding(0, 0, 10, 0),
+                Size = new Size(W(104), W(96)),
+                Margin = new Padding(0, 0, W(8), W(8)),
             };
             tile.Click += (_, _) =>
             {
@@ -1915,51 +1905,41 @@ public sealed class MainForm : Form
             };
             tiles.Controls.Add(tile);
         }
-        p.Controls.Add(tiles);
+        look.Add(tiles);
+        look.Add(new SRow(Loc.T("set_lang"), null, Combo(190, new[] { "Русский", "Română" }, Loc.Lang == "ro" ? 1 : 0, i =>
+        {
+            var l = i == 1 ? "ro" : "ru";
+            if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
+        })) { NoLine = true });
 
-        // ✕ behaviour
-        p.Controls.Add(Caption("set_close"));
-        var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-        var closeKeys = new[] { "ask", "exit" };
-        close.Items.AddRange(new object[] { Loc.T("set_close_ask"), Loc.T("set_close_exit") });
-        close.SelectedIndex = Math.Max(0, Array.IndexOf(closeKeys, s.CloseAction));
-        close.SelectedIndexChanged += (_, _) => { s.CloseAction = closeKeys[close.SelectedIndex]; s.Save(); };
-        p.Controls.Add(close);
-
-        // interval
-        var auto = new CheckBox { Text = Loc.T("set_autocheck"), Checked = s.AutoCheck, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
-        p.Controls.Add(auto);
-        var intervalCap = Caption("set_interval");
-        intervalCap.Margin = new Padding(0, 8, 0, 4);
-        p.Controls.Add(intervalCap);
-        var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = 80, Enabled = s.AutoCheck };
+        // ---- checking
+        var chk = new SettingsCard(Loc.T("sc_check"), "refresh", Color.FromArgb(15, 98, 201), Color.FromArgb(226, 236, 251));
+        var interval = new NumericUpDown { Minimum = 1, Maximum = 168, Value = Math.Clamp(s.CheckIntervalHours, 1, 168), Width = W(72), Enabled = s.AutoCheck };
         interval.ValueChanged += (_, _) => { s.CheckIntervalHours = (int)interval.Value; s.Save(); _tray.Reschedule(); };
-        auto.CheckedChanged += (_, _) =>
+        var intervalRow = new SRow(Loc.T("s_interval"), null, interval);
+        intervalRow.Dim(!s.AutoCheck);
+        chk.Add(Tog(Loc.T("s_auto"), Loc.T("s_auto_d"), s.AutoCheck, v =>
         {
-            s.AutoCheck = auto.Checked;
-            s.Save();
-            interval.Enabled = auto.Checked;
+            s.AutoCheck = v;
+            interval.Enabled = v;
+            intervalRow.Dim(!v);
             _tray.Reschedule();
-        };
-        p.Controls.Add(interval);
+        }));
+        chk.Add(intervalRow);
+        chk.Add(Tog(Loc.T("set_notify"), null, s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
+        chk.Add(Tog(Loc.T("set_autostart"), null, s.AutoStart, v => { s.AutoStart = v; Settings.ApplyAutoStart(v); }));
+        var closeKeys = new[] { "ask", "exit" };
+        chk.Add(new SRow(Loc.T("set_close"), null, Combo(230, new[] { Loc.T("set_close_ask"), Loc.T("set_close_exit") },
+            Math.Max(0, Array.IndexOf(closeKeys, s.CloseAction)), i => { s.CloseAction = closeKeys[i]; s.Save(); })));
+        chk.Add(Tog(Loc.T("set_shortcuts"), null, s.DeleteNewShortcuts, v => s.DeleteNewShortcuts = v));
 
-        CheckBox Check(string key, bool value, Action<bool> set)
-        {
-            var c = new CheckBox { Text = Loc.T(key), Checked = value, AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
-            c.CheckedChanged += (_, _) => { set(c.Checked); s.Save(); };
-            return c;
-        }
-        p.Controls.Add(Check("set_autostart", s.AutoStart, v => { s.AutoStart = v; Settings.ApplyAutoStart(v); }));
-        p.Controls.Add(Check("set_notify", s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
-        p.Controls.Add(Check("set_selfupd", s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
-        p.Controls.Add(Check("set_testbuilds", s.TestBuilds, v => s.TestBuilds = v));
-        p.Controls.Add(Check("set_shortcuts", s.DeleteNewShortcuts, v => s.DeleteNewShortcuts = v));
-
-        var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-        var selfBtn = new Button { Text = Loc.T("btn_self_check") };
-        StyleButton(selfBtn, primary: false);
-        selfBtn.Margin = new Padding(0);
-        var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(10, 9, 0, 0), Text = _state.SelfStatus };
+        // ---- DSU updates
+        var self = new SettingsCard(Loc.T("sc_selfupd"), "down", Color.FromArgb(13, 122, 62), Color.FromArgb(215, 241, 225));
+        self.Add(Tog(Loc.T("s_selfupd"), null, s.CheckSelfUpdate, v => s.CheckSelfUpdate = v));
+        self.Add(Tog(Loc.T("s_test"), null, s.TestBuilds, v => s.TestBuilds = v));
+        var selfRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
+        var selfBtn = Btn(Loc.T("sd_now"), () => { }, first: true);
+        var selfLbl = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(W(12), W(9), 0, 0), Text = _state.SelfStatus };
         selfBtn.Click += async (_, _) =>
         {
             selfBtn.Enabled = false;
@@ -1971,27 +1951,32 @@ public sealed class MainForm : Form
         };
         selfRow.Controls.Add(selfBtn);
         selfRow.Controls.Add(selfLbl);
-        p.Controls.Add(selfRow);
+        self.Add(selfRow, 12);
 
-        // sources
-        p.Controls.Add(Caption("set_sources"));
-        p.Controls.Add(Check("src_winget", s.SourceWinget, v => { s.SourceWinget = v; srcNote!.Visible = true; }));
-        p.Controls.Add(Check("src_msstore", s.SourceMsStore, v => { s.SourceMsStore = v; srcNote!.Visible = true; }));
+        // ---- sources
+        var src = new SettingsCard(Loc.T("set_sources"), "search", Color.FromArgb(194, 65, 12), Color.FromArgb(255, 237, 213));
+        var srcNote = new SRow(Loc.T("src_applied"), null) { Shown = false, NoLine = true };
+        srcNote.Title.ForeColor = Orange;
+        void Applied() { srcNote.Shown = true; page.Relayout(); }
+
+        var wgRow = Tog(Loc.T("s_winget"), _wingetStatus ?? Loc.T("s_winget_d"), s.SourceWinget, v => { s.SourceWinget = v; Applied(); });
+        _wgLabel = wgRow.Sub;
+        src.Add(wgRow);
+        src.Add(Tog(Loc.T("s_store"), Loc.T("s_store_d"), s.SourceMsStore, v => { s.SourceMsStore = v; Applied(); }));
         var chocoExe = Choco.FindExe();
-        var chocoBox = Check("src_choco", s.SourceChoco && chocoExe != null, v => { s.SourceChoco = v; srcNote!.Visible = true; });
-        chocoBox.Enabled = chocoExe != null;
-        p.Controls.Add(chocoBox);
+        var chocoRow = Tog(Loc.T("s_choco"), chocoExe == null ? Loc.T("s_choco_none") : (_chocoStatus ?? "Chocolatey…"),
+            s.SourceChoco && chocoExe != null, v => { s.SourceChoco = v; Applied(); });
         if (chocoExe == null)
         {
-            var how = new LinkLabel { AutoSize = true, Margin = new Padding(24, 2, 0, 0), Text = Loc.T("src_choco_none") };
-            how.LinkArea = new LinkArea(how.Text.IndexOf("chocolatey.org", StringComparison.Ordinal), "chocolatey.org/install".Length);
-            how.LinkClicked += (_, _) => SelfUpdate.OpenUrl("https://chocolatey.org/install");
-            p.Controls.Add(how);
+            chocoRow.Switch!.Enabled = false;
+            chocoRow.Dim(true);
+            int dot = chocoRow.Sub.Text.IndexOf('·');
+            if (dot >= 0) chocoRow.Sub.LinkArea = new LinkArea(dot + 2, chocoRow.Sub.Text.Length - dot - 2);
+            chocoRow.Sub.LinkClicked += (_, _) => SelfUpdate.OpenUrl("https://chocolatey.org/install");
         }
         else
         {
-            _chocoLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(24, 2, 0, 0), Text = _chocoStatus ?? "Chocolatey…" };
-            p.Controls.Add(_chocoLabel);
+            _chocoLabel = chocoRow.Sub;
             if (_chocoStatus == null)
                 _ = Task.Run(async () =>
                 {
@@ -2006,19 +1991,21 @@ public sealed class MainForm : Form
                     catch { }
                 });
         }
-        p.Controls.Add(Check("src_web", s.SourceWeb, v => { s.SourceWeb = v; srcNote!.Visible = true; }));
-        p.Controls.Add(Check("src_wu", s.SourceWinUpdate, v => { s.SourceWinUpdate = v; srcNote!.Visible = true; }));
-        var nvStudio = Check("src_nvidia_studio", s.NvidiaStudio, v => { s.NvidiaStudio = v; srcNote!.Visible = true; });
-        nvStudio.Margin = new Padding(24, 6, 0, 0);
-        nvStudio.Enabled = s.SourceNvidia;
-        p.Controls.Add(Check("src_nvidia", s.SourceNvidia, v => { s.SourceNvidia = v; nvStudio.Enabled = v; srcNote!.Visible = true; }));
-        p.Controls.Add(nvStudio);
-        foreach (var key in new[] { "src_github", "src_scoop" })
-            p.Controls.Add(new CheckBox { Text = Loc.T(key), Enabled = false, AutoSize = true, Margin = new Padding(0, 8, 0, 0) });
-        _wgLabel = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 10, 0, 0), Text = _wingetStatus ?? "winget…" };
-        p.Controls.Add(_wgLabel);
-        srcNote = new Label { AutoSize = true, ForeColor = Orange, Margin = new Padding(0, 4, 0, 0), Text = Loc.T("src_applied"), Visible = false };
-        p.Controls.Add(srcNote);
+        src.Add(chocoRow);
+        src.Add(Tog(Loc.T("s_web"), Loc.T("s_web_d"), s.SourceWeb, v => { s.SourceWeb = v; Applied(); }));
+        src.Add(Tog(Loc.T("s_wu"), Loc.T("s_wu_d"), s.SourceWinUpdate, v => { s.SourceWinUpdate = v; Applied(); }));
+        var studioRow = Tog(Loc.T("s_studio"), Loc.T("s_studio_d"), s.NvidiaStudio, v => { s.NvidiaStudio = v; Applied(); });
+        studioRow.Switch!.Enabled = s.SourceNvidia;
+        studioRow.Dim(!s.SourceNvidia);
+        src.Add(Tog(Loc.T("s_nv"), Loc.T("s_nv_d"), s.SourceNvidia, v =>
+        {
+            s.SourceNvidia = v;
+            studioRow.Switch!.Enabled = v;
+            studioRow.Dim(!v);
+            Applied();
+        }));
+        src.Add(studioRow);
+        src.Add(srcNote);
         if (_wingetStatus == null)
             _ = Task.Run(async () =>
             {
@@ -2034,17 +2021,13 @@ public sealed class MainForm : Form
                 catch { }
             });
 
-        // portable folders
-        p.Controls.Add(Caption("set_portable"));
-        var folders = new ListBox { Width = 520, Height = 110 };
+        // ---- portable folders
+        var port = new SettingsCard(Loc.T("set_portable"), "doc", Color.FromArgb(15, 118, 110), Color.FromArgb(204, 251, 241));
+        var folders = new ListBox { Height = W(92), IntegralHeight = false };
         folders.Items.AddRange(s.PortableFolders.Cast<object>().ToArray());
-        p.Controls.Add(folders);
-        var fRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
-        var add = new Button { Text = Loc.T("btn_add") };
-        var rem = new Button { Text = Loc.T("btn_remove") };
-        StyleButton(add, false); StyleButton(rem, false);
-        add.Margin = new Padding(0);
-        add.Click += (_, _) =>
+        port.Add(folders, 6);
+        var fRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
+        fRow.Controls.Add(Btn(Loc.T("btn_add"), () =>
         {
             using var dlg = new FolderBrowserDialog { UseDescriptionForTitle = true, Description = Loc.T("set_portable") };
             if (dlg.ShowDialog(this) == DialogResult.OK && !s.PortableFolders.Contains(dlg.SelectedPath, StringComparer.OrdinalIgnoreCase))
@@ -2053,8 +2036,8 @@ public sealed class MainForm : Form
                 folders.Items.Add(dlg.SelectedPath);
                 s.Save();
             }
-        };
-        rem.Click += (_, _) =>
+        }, first: true));
+        fRow.Controls.Add(Btn(Loc.T("btn_remove"), () =>
         {
             if (folders.SelectedItem is string f)
             {
@@ -2062,39 +2045,61 @@ public sealed class MainForm : Form
                 folders.Items.Remove(f);
                 s.Save();
             }
-        };
-        fRow.Controls.Add(add);
-        fRow.Controls.Add(rem);
-        p.Controls.Add(fRow);
+        }));
+        port.Add(fRow, 10);
 
-        // bundles: save the list of programs / install from a list (another PC, new Windows)
-        p.Controls.Add(Caption("set_bundles"));
-        p.Controls.Add(new Label { Text = Loc.T("set_bundles_hint"), AutoSize = true, ForeColor = Muted, MaximumSize = new Size(LogicalToDeviceUnits(560), 0) });
-        var bRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-        var bExport = new Button { Text = Loc.T("bundle_export") };
-        var bImport = new Button { Text = Loc.T("bundle_import") };
-        StyleButton(bExport, false); StyleButton(bImport, false);
-        bExport.Margin = new Padding(0);
-        bExport.Click += async (_, _) => await ExportBundle();
-        bImport.Click += async (_, _) => await ImportBundle();
-        bRow.Controls.Add(bExport);
-        bRow.Controls.Add(bImport);
-        p.Controls.Add(bRow);
+        // ---- bundles: save the list of programs / install from a list (another PC, new Windows)
+        var bun = new SettingsCard(Loc.T("set_bundles"), "info", Color.FromArgb(190, 24, 93), Color.FromArgb(252, 231, 243));
+        bun.Add(new Label { Text = Loc.T("set_bundles_hint"), ForeColor = Muted, UseMnemonic = false }, 2);
+        var bRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
+        bRow.Controls.Add(Btn(Loc.T("bundle_export"), async () => await ExportBundle(), first: true));
+        bRow.Controls.Add(Btn(Loc.T("bundle_import"), async () => await ImportBundle()));
+        bun.Add(bRow, 10);
 
-        p.Controls.Add(new Label { Text = Loc.F("set_data", Settings.DataDir), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 22, 0, 0) });
-        p.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(0, 4, 0, 0) });
+        // ---- where the data lives
+        var data = new SettingsCard(Loc.T("sc_data"), "folder", Color.FromArgb(71, 85, 105), Color.FromArgb(232, 236, 242));
+        data.Add(new Label { Text = Loc.T("sd_hint"), ForeColor = Muted, UseMnemonic = false }, 2);
+        data.Add(new Label
+        {
+            Text = Settings.DataDir,
+            UseMnemonic = false,
+            Font = new Font("Consolas", 9.5f),
+            BackColor = Theme.P.Hover,
+            ForeColor = Theme.P.Text,
+            Padding = new Padding(W(10), W(8), W(10), W(8)),
+        }, 10);
+        var dRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
+        dRow.Controls.Add(Btn(Loc.T("sd_open"), () =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Settings.DataDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Settings.DataDir + "\"") { UseShellExecute = false });
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }, first: true));
+        dRow.Controls.Add(Btn(Loc.T("sd_copy"), () =>
+        {
+            try { Clipboard.SetText(Settings.DataDir); } catch { }
+        }));
+        data.Add(dRow, 10);
 
-        Theme.Apply(p);
+        page.Left.AddRange(new[] { look, chk, self });
+        page.Right.AddRange(new[] { src, port, bun, data });
+        page.AddCards();
+
+        Theme.Apply(page);
         if (parent != null)
         {
             int idx = parent.Controls.GetChildIndex(_settings);
             parent.Controls.Remove(_settings);
             _settings.Dispose();
-            p.Dock = DockStyle.Fill;
-            parent.Controls.Add(p);
-            parent.Controls.SetChildIndex(p, idx);
+            page.Dock = DockStyle.Fill;
+            parent.Controls.Add(page);
+            parent.Controls.SetChildIndex(page, idx);
         }
-        _settings = p;
+        _settings = page;
+        page.Relayout();
     }
 
     /// <summary>"О программе": what DSU is, who made it, version, links.</summary>
@@ -2496,5 +2501,296 @@ public sealed class NavColorTile : Control
         using var f = new Font(Selected ? "Segoe UI Semibold" : "Segoe UI", 9f);
         TextRenderer.DrawText(g, text, f, new Rectangle(0, sw.Bottom + (int)(4 * k), Width, Height - sw.Bottom - (int)(6 * k)),
             Selected ? p.Accent : p.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+}
+
+/// <summary>Settings page: two columns of cards of equal height, one column when narrow.</summary>
+public sealed class SettingsPage : Panel
+{
+    public readonly List<SettingsCard> Left = new();
+    public readonly List<SettingsCard> Right = new();
+    bool _busy;
+
+    public SettingsPage()
+    {
+        AutoScroll = true;
+        DoubleBuffered = true;
+    }
+
+    public void AddCards()
+    {
+        foreach (var c in Left.Concat(Right)) Controls.Add(c);
+    }
+
+    protected override void OnResize(EventArgs eventargs) { base.OnResize(eventargs); Relayout(); }
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Relayout(); }
+
+    public void Relayout()
+    {
+        if (_busy || ClientSize.Width <= 0) return;
+        _busy = true;
+        try
+        {
+            float k = DeviceDpi / 96f;
+            int m = (int)(16 * k), gap = (int)(16 * k);
+            int ox = AutoScrollPosition.X, oy = AutoScrollPosition.Y;
+            int total = ClientSize.Width - 2 * m;
+            bool one = total < (int)(700 * k);
+            SuspendLayout();
+            int bottom;
+            if (one)
+            {
+                bottom = Stack(Left.Concat(Right).ToList(), m + ox, total, gap, m + oy) - oy;
+            }
+            else
+            {
+                int w = (total - gap) / 2;
+                int bl = Stack(Left, m + ox, w, gap, m + oy) - oy;
+                int br = Stack(Right, m + ox + w + gap, w, gap, m + oy) - oy;
+                bottom = Math.Max(bl, br);
+                Stretch(Left, bottom - bl);
+                Stretch(Right, bottom - br);
+            }
+            AutoScrollMinSize = new Size(0, bottom + m);
+            ResumeLayout(false);
+        }
+        finally { _busy = false; }
+    }
+
+    static int Stack(List<SettingsCard> cards, int x, int w, int gap, int y)
+    {
+        foreach (var c in cards)
+        {
+            int h = c.Fit(w);
+            c.SetBounds(x, y, w, h);
+            y += h + gap;
+        }
+        return y - gap;
+    }
+
+    static void Stretch(List<SettingsCard> cards, int extra)
+    {
+        if (cards.Count == 0 || extra <= 0) return;
+        var last = cards[^1];
+        last.Height += extra;
+    }
+}
+
+/// <summary>A white rounded card with a colored icon and title; holds rows and free controls.</summary>
+public sealed class SettingsCard : Panel
+{
+    readonly string _title, _glyph;
+    readonly Color _ic, _bg;
+    readonly List<(Control c, int gap)> _items = new();
+
+    public SettingsCard(string title, string glyph, Color iconColor, Color iconBack)
+    {
+        _title = title; _glyph = glyph; _ic = iconColor; _bg = iconBack;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+    }
+
+    public void Add(Control c, int gapTop = 0)
+    {
+        _items.Add((c, gapTop));
+        Controls.Add(c);
+    }
+
+    /// <summary>Lays the content out for this width and returns the card's natural height.</summary>
+    public int Fit(int width)
+    {
+        float k = DeviceDpi / 96f;
+        int pad = (int)(18 * k), inner = width - 2 * pad;
+        int y = (int)(52 * k);
+        foreach (var (c, gap) in _items)
+        {
+            if (c is SRow r)
+            {
+                if (!r.Shown) continue;
+                int h = r.Fit(inner);
+                r.SetBounds(pad, y, inner, h);
+                y += h;
+                continue;
+            }
+            y += (int)(gap * k);
+            int ch;
+            if (c is Label l)
+            {
+                l.AutoSize = false;
+                ch = SRow.Measure(l.Text, l.Font, inner, l.Padding);
+            }
+            else if (c is FlowLayoutPanel f) ch = f.GetPreferredSize(new Size(inner, 0)).Height;
+            else ch = c.Height;
+            c.SetBounds(pad, y, inner, ch);
+            y += ch;
+        }
+        return y + (int)(12 * k);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var p = Theme.P;
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? p.Bg);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        using (var path = NavCapsule.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 12 * k))
+        {
+            using var b = new SolidBrush(p.Panel);
+            g.FillPath(b, path);
+            using var pen = new Pen(p.Border, 1f);
+            g.DrawPath(pen, path);
+        }
+        int pad = (int)(18 * k), d = (int)(30 * k), top = (int)(14 * k);
+        var icBack = Theme.IsDark ? _ic.Blend(p.Panel, 0.22f) : _bg;
+        var icFore = Theme.IsDark ? _ic.Blend(Color.White, 0.55f) : _ic;
+        using (var b = new SolidBrush(icBack)) g.FillEllipse(b, pad, top, d, d);
+        int gs = (int)(17 * k);
+        Theme.Glyph(g, _glyph, new Rectangle(pad + (d - gs) / 2, top + (d - gs) / 2, gs, gs), icFore, 2f);
+        using var f = new Font("Segoe UI Semibold", 10.5f);
+        TextRenderer.DrawText(g, _title, f, new Rectangle(pad + d + (int)(10 * k), top, Width - pad * 2 - d, d), p.Text,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+}
+
+/// <summary>One settings line: title (+ small grey text) on the left, a control on the right.</summary>
+public sealed class SRow : Panel
+{
+    public readonly Label Title = new() { AutoSize = false, UseMnemonic = false };
+    public readonly LinkLabel Sub = new() { AutoSize = false, UseMnemonic = false, LinkArea = new LinkArea(0, 0) };
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Control? Right { get; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public ToggleSwitch? Switch => Right as ToggleSwitch;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool NoLine { get; set; }
+    bool _shown = true;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Shown { get => _shown; set { _shown = value; Visible = value; } }
+    Font? _subFont;
+    Font? _subBase;
+
+    public SRow(string title, string? sub, Control? right = null)
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.P.Panel;
+        Title.Text = title;
+        Title.ForeColor = Theme.P.Text;
+        Title.BackColor = Theme.P.Panel;
+        Sub.Text = sub ?? "";
+        Sub.ForeColor = Theme.P.Muted;
+        Sub.BackColor = Theme.P.Panel;
+        Sub.LinkColor = Theme.P.Accent;
+        Sub.ActiveLinkColor = Theme.P.Accent;
+        Sub.LinkBehavior = LinkBehavior.HoverUnderline;
+        Sub.TextChanged += (_, _) => (Parent?.Parent as SettingsPage)?.Relayout();
+        Controls.Add(Title);
+        Controls.Add(Sub);
+        Right = right;
+        if (right != null) Controls.Add(right);
+    }
+
+    public void Dim(bool dim)
+    {
+        Title.ForeColor = dim ? Theme.P.Gray : Theme.P.Text;
+        Invalidate();
+    }
+
+    internal static int Measure(string text, Font f, int w, Padding pad = default) =>
+        TextRenderer.MeasureText(text.Length == 0 ? " " : text, f, new Size(Math.Max(20, w - pad.Horizontal), 0),
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Height + pad.Vertical + 2;
+
+    public int Fit(int width)
+    {
+        float k = DeviceDpi / 96f;
+        int pad = (int)(11 * k), gap = (int)(16 * k);
+        Width = width;
+        if (Right is ToggleSwitch) Right.Size = new Size((int)(38 * k), (int)(20 * k));
+        int left = Right != null ? width - Right.Width - gap : width;
+        if (_subBase == null || !ReferenceEquals(_subBase, Font))
+        {
+            _subFont?.Dispose();
+            _subBase = Font;
+            _subFont = new Font(Font.FontFamily, Math.Max(7f, Font.Size - 0.75f));
+        }
+        Sub.Font = _subFont!;
+        Title.Font = Font;
+        Sub.Visible = Sub.Text.Length > 0;
+        int th = Title.Text.Length > 0 ? Measure(Title.Text, Title.Font, left) : 0;
+        int sh = Sub.Visible ? Measure(Sub.Text, Sub.Font, left) : 0;
+        int text = th + sh;
+        int h = Math.Max(text, Right?.Height ?? 0) + 2 * pad;
+        Height = h;
+        int y = (h - text) / 2;
+        Title.SetBounds(0, y, left, th);
+        Sub.SetBounds(0, y + th - (sh > 0 ? 1 : 0), left, sh);
+        if (Right != null) Right.Location = new Point(width - Right.Width, (h - Right.Height) / 2);
+        return h;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Theme.P.Panel);
+        if (NoLine) return;
+        using var pen = new Pen(Theme.P.Border.Blend(Theme.P.Panel, 0.5f));
+        e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+    }
+}
+
+/// <summary>An on/off switch (instead of a check box).</summary>
+public sealed class ToggleSwitch : Control
+{
+    bool _on;
+    public event EventHandler? CheckedChanged;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Checked
+    {
+        get => _on;
+        set
+        {
+            if (_on == value) return;
+            _on = value;
+            Invalidate();
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public ToggleSwitch()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        Cursor = Cursors.Hand;
+        Size = new Size(38, 20);
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        if (Enabled) Checked = !Checked;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Space && Enabled) { Checked = !Checked; e.Handled = true; }
+    }
+
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Cursor = Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var p = Theme.P;
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? p.Panel);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        var off = p.Gray.Blend(p.Panel, 0.45f);
+        var track = _on ? (Enabled ? p.Accent : p.Accent.Blend(p.Panel, 0.4f)) : (Enabled ? off : p.Border);
+        var r = new RectangleF(0, 0, Width - 1, Height - 1);
+        using (var path = NavCapsule.Round(r, r.Height / 2f))
+        using (var b = new SolidBrush(track))
+            g.FillPath(b, path);
+        float d = Height - 1 - 4 * k, x = _on ? Width - 1 - 2 * k - d : 2 * k;
+        using (var b = new SolidBrush(Enabled ? Color.White : Color.FromArgb(235, 235, 235)))
+            g.FillEllipse(b, x, 2 * k, d, d);
     }
 }

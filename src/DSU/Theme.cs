@@ -328,6 +328,9 @@ public static class Theme
                 break;
             case "search": g.DrawEllipse(pen, 4, 4, 13, 13); L(15.5f, 15.5f, 20, 20); break;
             case "close": L(7, 7, 17, 17); L(17, 7, 7, 17); break;
+            case "folder":
+                g.DrawPolygon(pen, new[] { new PointF(3, 7), new PointF(3, 18), new PointF(5, 20), new PointF(19, 20), new PointF(21, 18), new PointF(21, 9), new PointF(19, 8), new PointF(11, 8), new PointF(9, 5), new PointF(5, 5), new PointF(3, 7) });
+                break;
         }
         g.Restore(state);
     }
