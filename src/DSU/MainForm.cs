@@ -24,8 +24,9 @@ public sealed class MainForm : Form
     List<ProgramRow> _rows = new();
     bool _allowClose;
 
-    readonly Panel _nav = new();
-    readonly Dictionary<View, Button> _navButtons = new();
+    readonly NavPanel _nav = new();
+    readonly Dictionary<View, NavCapsule> _navButtons = new();
+    readonly Label _logoText = new();
     readonly Label _title = new();
     readonly Label _sub = new();
     readonly Button _btnCheck = new();
@@ -107,6 +108,7 @@ public sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         Theme.TitleBar(this);
+        Theme.Caption(this, Theme.Nav(_state.Settings.NavColor));
     }
 
     protected override void OnShown(EventArgs e)
@@ -302,54 +304,49 @@ public sealed class MainForm : Form
     {
         _nav.Dock = DockStyle.Left;
         _nav.Width = LogicalToDeviceUnits(Math.Clamp(_state.Settings.NavWidth, 180, 600));
-        _nav.BackColor = NavBg;
-        _nav.Padding = new Padding(10, 14, 10, 12);
+        _nav.Padding = new Padding(10, 16, 10, 12);
 
         // DIMEX logo + name
-        var logo = new Panel { Dock = DockStyle.Top, Height = 78 };
-        int logoSize = LogicalToDeviceUnits(44);
+        var logo = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Color.Transparent };
+        int logoSize = LogicalToDeviceUnits(46);
         var logoPic = new PictureBox
         {
             Image = Icons.Logo,
             SizeMode = PictureBoxSizeMode.Zoom,
             Size = new Size(logoSize, logoSize),
-            Location = new Point(2, 2),
+            Location = new Point(2, 0),
+            BackColor = Color.Transparent,
         };
-        // AutoSize: the label grows with the font at any screen scale, so both lines always show
-        var logoText = new Label
-        {
-            Text = "DIMEX\nSoftware Updater",
-            Font = new Font("Segoe UI Semibold", 10.5f),
-            AutoSize = true,
-            ForeColor = Theme.P.Text,
-            Location = new Point(logoSize + 10, 2),
-        };
+        _logoText.Text = "DIMEX\nSoftware Updater";
+        _logoText.Font = new Font("Segoe UI Semibold", 10.5f);
+        _logoText.AutoSize = true;
+        _logoText.BackColor = Color.Transparent;
+        _logoText.Location = new Point(logoSize + 10, 2);
         logo.Controls.Add(logoPic);
-        logo.Controls.Add(logoText);
+        logo.Controls.Add(_logoText);
 
-        // bottom: a thin line, "О программе", "Настройки" (Dock: last added sits at the edge)
-        var line = new Panel { Dock = DockStyle.Bottom, Height = 14 };
-        line.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Theme.P.Border);
-            int y = line.Height / 2;
-            e.Graphics.DrawLine(pen, 4, y, line.Width - 4, y);
-        };
-        _nav.Controls.Add(line);
+        // bottom: "О программе"; top: Программы, Журнал, Настройки (Dock: last added sits at the edge)
         var aboutBtn = MakeNavButton(View.About);
         aboutBtn.Dock = DockStyle.Bottom;
         _nav.Controls.Add(aboutBtn);
-        _nav.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 4 });
-        var setBtn = MakeNavButton(View.Settings);
-        setBtn.Dock = DockStyle.Bottom;
-        _nav.Controls.Add(setBtn);
-
-        foreach (var v in new[] { View.Log, View.Programs })
+        foreach (var v in new[] { View.Settings, View.Log, View.Programs })
         {
-            _nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 4 }); // gap between buttons
+            _nav.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent });
             _nav.Controls.Add(MakeNavButton(v));
         }
         _nav.Controls.Add(logo);
+        ApplyNavColor();
+    }
+
+    /// <summary>Paints the menu, its capsules and the title bar in the chosen color.</summary>
+    void ApplyNavColor()
+    {
+        var n = Theme.Nav(_state.Settings.NavColor);
+        _nav.Style = n;
+        _logoText.ForeColor = n.LightBg ? Theme.P.Text : Color.White;
+        foreach (var c in _navButtons.Values) c.Style = n;
+        _nav.Invalidate(true);
+        Theme.Caption(this, n);
     }
 
     static string NavGlyph(View v) => v switch
@@ -360,44 +357,10 @@ public sealed class MainForm : Form
         _ => "gear",
     };
 
-    readonly Dictionary<View, int> _navBadge = new();
-
-    Button MakeNavButton(View v)
+    NavCapsule MakeNavButton(View v)
     {
-        var b = new Button
-        {
-            Dock = DockStyle.Top,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ImageAlign = ContentAlignment.MiddleLeft,
-            TextImageRelation = TextImageRelation.ImageBeforeText,
-            Padding = new Padding(8, 0, 0, 0),
-            BackColor = NavBg,
-            ForeColor = Theme.P.Text,
-            Cursor = Cursors.Hand,
-            Tag = v,
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Theme.P.Hover;
-        b.FlatAppearance.MouseDownBackColor = NavSel;
+        var b = new NavCapsule { Dock = DockStyle.Top, Height = 52, Glyph = NavGlyph(v) };
         b.Click += (_, _) => ShowView(v);
-        // red counter at the right edge (e.g. "Программы ❶")
-        b.Paint += (_, e) =>
-        {
-            if (!_navBadge.TryGetValue(v, out var n) || n <= 0) return;
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var f = new Font("Segoe UI Semibold", 8.25f);
-            var t = n.ToString();
-            var sz = TextRenderer.MeasureText(t, f);
-            int h = LogicalToDeviceUnits(18), w = Math.Max(h, sz.Width + LogicalToDeviceUnits(8));
-            var r = new Rectangle(b.Width - w - LogicalToDeviceUnits(10), (b.Height - h) / 2, w, h);
-            using (var path = RoundRect(r, h / 2))
-            using (var fill = new SolidBrush(Theme.IsDark ? Color.FromArgb(220, 70, 80) : Red))
-                g.FillPath(fill, path);
-            TextRenderer.DrawText(g, t, f, r, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        };
         _navButtons[v] = b;
         return b;
     }
@@ -805,10 +768,8 @@ public sealed class MainForm : Form
         _view = v;
         foreach (var (k, b) in _navButtons)
         {
-            bool on = k == v;
-            b.BackColor = on ? NavSel : NavBg;
-            b.Font = new Font(on ? "Segoe UI Semibold" : "Segoe UI", 9.75f);
-            b.Image = Theme.Icon(NavGlyph(k), LogicalToDeviceUnits(18), on ? Accent : Muted);
+            b.Selected = k == v;
+            b.Invalidate();
         }
         bool settings = v is View.Settings or View.About;
         bool programs = v == View.Programs;
@@ -1178,9 +1139,21 @@ public sealed class MainForm : Form
     void SetNav(View v, string key, int? count)
     {
         var b = _navButtons[v];
-        b.Text = "  " + Loc.T(key);
+        var sub = v switch
+        {
+            View.Programs => Loc.F("nav_sub_programs", _state.Apps.Count),
+            View.Log => Loc.T("nav_sub_log"),
+            View.Settings => Loc.T("nav_sub_settings"),
+            _ => Loc.F("nav_sub_about", $"{SelfUpdate.Current.Major}.{SelfUpdate.Current.Minor}.{SelfUpdate.Current.Build}"),
+        };
         int n = count ?? 0;
-        if (!_navBadge.TryGetValue(v, out var old) || old != n) { _navBadge[v] = n; b.Invalidate(); }
+        if (b.Title != Loc.T(key) || b.Sub != sub || b.Badge != n)
+        {
+            b.Title = Loc.T(key);
+            b.Sub = sub;
+            b.Badge = n;
+            b.Invalidate();
+        }
     }
 
     void RefreshBanner()
@@ -1911,6 +1884,31 @@ public sealed class MainForm : Form
         };
         p.Controls.Add(themeRow);
 
+        // menu color: four small samples, applied at once
+        p.Controls.Add(Caption("set_navcolor"));
+        var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        foreach (var key in Theme.NavKeys)
+        {
+            var k = key;
+            var tile = new NavColorTile
+            {
+                Style = Theme.Nav(k),
+                Label = Loc.T("navc_" + k),
+                Selected = s.NavColor == k,
+                Size = new Size(124, 104),
+                Margin = new Padding(0, 0, 10, 0),
+            };
+            tile.Click += (_, _) =>
+            {
+                s.NavColor = k;
+                s.Save();
+                ApplyNavColor();
+                foreach (var t in tiles.Controls.OfType<NavColorTile>()) { t.Selected = t == tile; t.Invalidate(); }
+            };
+            tiles.Controls.Add(tile);
+        }
+        p.Controls.Add(tiles);
+
         // ✕ behaviour
         p.Controls.Add(Caption("set_close"));
         var close = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
@@ -2303,5 +2301,186 @@ public sealed class StatCard : Control
         var flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
         TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), p.Text, flags);
         TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, top + hBig - (int)(2 * k), Width - tx - (int)(8 * k), hSmall), p.Muted, flags);
+    }
+}
+
+/// <summary>Left menu background: a vertical gradient in the chosen color.</summary>
+public sealed class NavPanel : Panel
+{
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Theme.NavStyle? Style { get; set; }
+
+    public NavPanel()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (Style == null || ClientRectangle.Height <= 0) { base.OnPaintBackground(e); return; }
+        using var b = new System.Drawing.Drawing2D.LinearGradientBrush(ClientRectangle, Style.Top, Style.Bottom, 90f);
+        e.Graphics.FillRectangle(b, ClientRectangle);
+    }
+}
+
+/// <summary>A menu item: icon in a circle, a title, a small line under it, a red counter.</summary>
+public sealed class NavCapsule : Control
+{
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Theme.NavStyle? Style { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Glyph { get; set; } = "";
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Title { get; set; } = "";
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Sub { get; set; } = "";
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int Badge { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Selected { get; set; }
+    bool _hover;
+
+    public NavCapsule()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        SetStyle(ControlStyles.StandardDoubleClick, false);
+        BackColor = Color.Transparent;
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    internal static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float rad)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var n = Style ?? Theme.Nav("blue");
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        bool lightBg = n.LightBg;
+        Color fill, border, title, sub, circle, icon;
+        if (Selected)
+        {
+            fill = Theme.IsDark ? Color.FromArgb(232, 240, 255) : Color.White;
+            border = lightBg ? Color.FromArgb(185, 205, 238) : fill;
+            title = n.Strong; sub = Color.FromArgb(91, 111, 143);
+            circle = n.Strong; icon = Color.White;
+        }
+        else if (lightBg)
+        {
+            fill = Color.FromArgb(_hover ? 220 : 140, 255, 255, 255);
+            border = Color.FromArgb(207, 220, 241);
+            title = Color.FromArgb(41, 69, 111); sub = Color.FromArgb(91, 111, 143);
+            circle = Color.FromArgb(219, 230, 248); icon = n.Strong;
+        }
+        else
+        {
+            fill = Color.FromArgb(_hover ? 46 : 26, 255, 255, 255);
+            border = Color.FromArgb(46, 255, 255, 255);
+            title = Color.White; sub = Color.FromArgb(190, 255, 255, 255);
+            circle = Color.FromArgb(46, 255, 255, 255); icon = Color.White;
+        }
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var path = Round(r, 11 * k))
+        {
+            using var b = new SolidBrush(fill);
+            g.FillPath(b, path);
+            using var pen = new Pen(border);
+            g.DrawPath(pen, path);
+        }
+        int d = (int)(32 * k);
+        var c = new Rectangle((int)(10 * k), (Height - d) / 2, d, d);
+        using (var cb = new SolidBrush(circle)) g.FillEllipse(cb, c);
+        int gs = (int)(18 * k);
+        Theme.Glyph(g, Glyph, new Rectangle(c.X + (d - gs) / 2, c.Y + (d - gs) / 2, gs, gs), icon, 2f);
+
+        int right = Width - (int)(10 * k);
+        if (Badge > 0)
+        {
+            using var bf = new Font("Segoe UI Semibold", 8.25f);
+            var t = Badge > 99 ? "99+" : Badge.ToString();
+            int bh = (int)(18 * k), bw = Math.Max(bh, TextRenderer.MeasureText(t, bf).Width + (int)(6 * k));
+            var br = new Rectangle(right - bw, (Height - bh) / 2, bw, bh);
+            using (var path = Round(br, bh / 2f))
+            using (var fb = new SolidBrush(Color.FromArgb(229, 72, 77)))
+                g.FillPath(fb, path);
+            TextRenderer.DrawText(g, t, bf, br, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            right = br.X - (int)(6 * k);
+        }
+        int tx = c.Right + (int)(10 * k);
+        using var f1 = new Font("Segoe UI Semibold", 10f);
+        using var f2 = new Font("Segoe UI", 8.25f);
+        int h1 = TextRenderer.MeasureText("Ag", f1).Height, h2 = Sub.Length > 0 ? TextRenderer.MeasureText("Ag", f2).Height : 0;
+        int top = (Height - h1 - h2 + (int)(2 * k)) / 2;
+        var flags = TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        TextRenderer.DrawText(g, Title, f1, new Rectangle(tx, top, Math.Max(0, right - tx), h1), title, flags);
+        if (h2 > 0)
+            TextRenderer.DrawText(g, Sub, f2, new Rectangle(tx, top + h1 - (int)(2 * k), Math.Max(0, right - tx), h2), sub, flags);
+    }
+}
+
+/// <summary>A sample of a menu color in Settings.</summary>
+public sealed class NavColorTile : Control
+{
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Theme.NavStyle? Style { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Label { get; set; } = "";
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Selected { get; set; }
+
+    public NavColorTile()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        Cursor = Cursors.Hand;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var p = Theme.P;
+        var n = Style ?? Theme.Nav("blue");
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? p.Bg);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        float k = DeviceDpi / 96f;
+        var r = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
+        using (var path = NavCapsule.Round(r, 10 * k))
+        {
+            using var b = new SolidBrush(p.Panel);
+            g.FillPath(b, path);
+            using var pen = new Pen(Selected ? p.Accent : p.Border, Selected ? 2f * k : 1f);
+            g.DrawPath(pen, path);
+        }
+        var sw = new Rectangle((int)(12 * k), (int)(10 * k), Width - (int)(24 * k), (int)(56 * k));
+        using (var path = NavCapsule.Round(sw, 7 * k))
+        using (var gb = new System.Drawing.Drawing2D.LinearGradientBrush(sw, n.Top, n.Bottom, 90f))
+            g.FillPath(gb, path);
+        // three bars like menu items
+        var bar1 = n.LightBg ? Color.White : Color.White;
+        var bar2 = n.LightBg ? Color.FromArgb(201, 216, 241) : Color.FromArgb(80, 255, 255, 255);
+        int bx = sw.X + (int)(9 * k), bh = (int)(9 * k);
+        using (var b1 = new SolidBrush(bar1)) g.FillPath(b1, NavCapsule.Round(new RectangleF(bx, sw.Y + 9 * k, sw.Width * 0.6f, bh), bh / 2f));
+        using (var b2 = new SolidBrush(bar2))
+        {
+            g.FillPath(b2, NavCapsule.Round(new RectangleF(bx, sw.Y + 24 * k, sw.Width * 0.5f, bh), bh / 2f));
+            g.FillPath(b2, NavCapsule.Round(new RectangleF(bx, sw.Y + 38 * k, sw.Width * 0.42f, bh), bh / 2f));
+        }
+        var text = (Selected ? "✓ " : "") + Label;
+        using var f = new Font(Selected ? "Segoe UI Semibold" : "Segoe UI", 9f);
+        TextRenderer.DrawText(g, text, f, new Rectangle(0, sw.Bottom + (int)(4 * k), Width, Height - sw.Bottom - (int)(6 * k)),
+            Selected ? p.Accent : p.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 }

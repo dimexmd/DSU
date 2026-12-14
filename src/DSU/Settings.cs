@@ -8,6 +8,8 @@ public sealed class Settings
     public string Language { get; set; } = "ru";
     /// <summary>"system" (as in Windows), "light" or "dark".</summary>
     public string Theme { get; set; } = "system";
+    /// <summary>Left menu color: "navy", "blue", "sky" or "light".</summary>
+    public string NavColor { get; set; } = "blue";
     public int CheckIntervalHours { get; set; } = 6;
     /// <summary>Repeat the check every CheckIntervalHours. Off: only at start and by hand.</summary>
     public bool AutoCheck { get; set; } = true;

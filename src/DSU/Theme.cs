@@ -55,6 +55,48 @@ public static class Theme
         catch { return false; }
     }
 
+    // ---- left menu colors -------------------------------------------------------------------
+
+    /// <summary>Colors of the left menu. Light = dark text on a pale background.</summary>
+    public sealed record NavStyle(Color Top, Color Bottom, bool LightBg, Color Strong);
+
+    public static readonly string[] NavKeys = { "navy", "blue", "sky", "light" };
+
+    public static NavStyle Nav(string key)
+    {
+        if (IsDark)
+            return key switch
+            {
+                "navy" => new(Color.FromArgb(7, 26, 58), Color.FromArgb(10, 42, 92), false, Color.FromArgb(15, 63, 134)),
+                "sky" => new(Color.FromArgb(28, 95, 184), Color.FromArgb(23, 79, 156), false, Color.FromArgb(28, 95, 184)),
+                "light" => new(Color.FromArgb(22, 35, 58), Color.FromArgb(18, 29, 48), false, Color.FromArgb(47, 134, 255)),
+                _ => new(Color.FromArgb(18, 63, 134), Color.FromArgb(15, 53, 112), false, Color.FromArgb(18, 63, 134)),
+            };
+        return key switch
+        {
+            "navy" => new(Color.FromArgb(11, 42, 91), Color.FromArgb(15, 63, 134), false, Color.FromArgb(15, 63, 134)),
+            "sky" => new(Color.FromArgb(58, 134, 232), Color.FromArgb(42, 111, 208), false, Color.FromArgb(42, 111, 208)),
+            "light" => new(Color.FromArgb(230, 239, 252), Color.FromArgb(219, 231, 250), true, Color.FromArgb(15, 98, 201)),
+            _ => new(Color.FromArgb(31, 99, 201), Color.FromArgb(26, 85, 176), false, Color.FromArgb(26, 85, 176)),
+        };
+    }
+
+    /// <summary>Title bar in the menu color (Windows 11; Windows 10 keeps its own).</summary>
+    public static void Caption(Form f, NavStyle n)
+    {
+        if (!f.IsHandleCreated) return;
+        try
+        {
+            var c = n.LightBg && !IsDark ? n.Top : n.Bottom;
+            int bg = c.R | (c.G << 8) | (c.B << 16);
+            var t = n.LightBg && !IsDark ? Color.FromArgb(27, 29, 33) : Color.White;
+            int fg = t.R | (t.G << 8) | (t.B << 16);
+            DwmSetWindowAttribute(f.Handle, 35, ref bg, 4);
+            DwmSetWindowAttribute(f.Handle, 36, ref fg, 4);
+        }
+        catch { }
+    }
+
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
