@@ -110,13 +110,13 @@ public static class Winget
 
     public const string Store = "msstore";
 
-    public static async Task<List<WingetEntry>> StoreUpgradesAsync(CancellationToken ct)
+    public static async Task<(bool Success, List<WingetEntry> Rows)> StoreUpgradesAsync(CancellationToken ct)
     {
-        var (_, output) = await RunAsync($"upgrade --source {Store} --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        var (code, output) = await RunAsync($"upgrade --source {Store} --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
         SaveLast("winget-store.txt", output);
         // With one source winget can omit the Source column.
-        return ParseTable(output, storeOnly: true)
-            .Where(e => e.Available.Length > 0 && Regex.IsMatch(e.Id, "^[A-Za-z0-9]{12,14}$")).ToList();
+        return (code == 0, ParseTable(output, storeOnly: true)
+            .Where(e => e.Available.Length > 0 && Regex.IsMatch(e.Id, "^[A-Za-z0-9]{12,14}$")).ToList());
     }
 
     public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct)

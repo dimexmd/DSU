@@ -217,12 +217,40 @@ public sealed class AppState
             {
                 bool store = r.Item?.Source == Winget.Store || r.Status == RowStatus.Store;
                 if (store && !Settings.SourceMsStore) return (Loc.T("store_disabled"), false);
-                var list = store ? await Winget.StoreUpgradesAsync(CancellationToken.None)
-                    : await Winget.ListOneAsync(r.Item?.Id, Classifier.SearchName(name));
+                List<WingetEntry> list;
+                if (store)
+                {
+                    var result = await Winget.StoreUpgradesAsync(CancellationToken.None);
+                    if (!result.Success)
+                    {
+                        if (r.App != null) r.App.StoreResult = StoreCheck.Failed;
+                        Raise();
+                        return (Loc.T("sb_failed"), false);
+                    }
+                    list = result.Rows;
+                }
+                else list = await Winget.ListOneAsync(r.Item?.Id, Classifier.SearchName(name));
                 var e = r.Item != null
                     ? list.FirstOrDefault(x => Cmp.Equals(x.Id, r.Item.Id))
                     : list.FirstOrDefault(x => Scanner.SameApp(x.Name, name));
-                if (store && e == null) return (Loc.T("store_manual"), false);
+                if (store && e == null)
+                {
+                    var matches = (await Winget.ListOneAsync(r.Item?.Id, name))
+                        .Where(x => Cmp.Equals(x.Source, Winget.Store) && Cmp.Equals(x.Name, name) &&
+                            (r.Item == null || Cmp.Equals(r.Item.Id, x.Id))).ToList();
+                    if (matches.Count == 1 && r.App is { Version.Length: > 0 } app &&
+                        matches[0].Version == app.Version && matches[0].Available.Length == 0)
+                    {
+                        app.StoreResult = StoreCheck.NoUpdate;
+                        Items.RemoveAll(i => i.Source == Winget.Store && Cmp.Equals(i.Id, matches[0].Id));
+                        SaveCache();
+                        Raise();
+                        return (Loc.T("store_none"), false);
+                    }
+                    if (r.App != null) r.App.StoreResult = StoreCheck.Manual;
+                    Raise();
+                    return (Loc.T("store_manual"), false);
+                }
                 if (e != null && (e.Source != Winget.Store || Settings.SourceMsStore))
                 {
                     Items.RemoveAll(i => Cmp.Equals(i.Id, e.Id));
@@ -673,6 +701,7 @@ public sealed class AppState
         {
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
             a.ChocoId = o?.ChocoId;
+            a.StoreResult = o?.StoreResult ?? StoreCheck.Pending;
         }
 
         var icons = new Dictionary<string, Bitmap>(IconsByKey);
@@ -715,6 +744,8 @@ public sealed class AppState
             var prev = Items.GroupBy(i => i.Source + "|" + i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
             if (Winget.FindExe() == null)
             {
+                foreach (var app in apps.Where(a => a.Scope == InstallScope.Store))
+                    app.StoreResult = StoreCheck.Failed;
                 // Without winget, Chocolatey (if it is here) still works.
                 if (Settings.SourceChoco && Choco.FindExe() != null)
                 {
@@ -740,12 +771,14 @@ public sealed class AppState
             var ups = (await Winget.GetUpgradesAsync(ct))
                 .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
                 .ToList();
+            bool storeOk = false;
             if (Settings.SourceMsStore)
             {
                 Stage("chk_store");
                 var store = await Winget.StoreUpgradesAsync(ct);
                 var seen = ups.Select(u => u.Id).ToHashSet(Cmp);
-                ups.AddRange(store.Where(u => seen.Add(u.Id)));
+                storeOk = store.Success;
+                ups.AddRange(store.Rows.Where(u => seen.Add(u.Id)));
             }
             Stage("chk_compare");
             var list = await Winget.GetListAsync(ct);
@@ -753,6 +786,17 @@ public sealed class AppState
             // Some winget versions report additional Store upgrades only in the installed list.
             if (Settings.SourceMsStore)
             {
+                // Missing from the upgrade list alone does not establish that a package was checked.
+                var catalog = list.Where(e => Cmp.Equals(e.Source, Winget.Store)).ToLookup(e => e.Name, Cmp);
+                foreach (var app in apps.Where(a => a.Scope == InstallScope.Store))
+                {
+                    var matches = catalog[app.Name].ToList();
+                    app.StoreResult = !storeOk ? StoreCheck.Failed
+                        : matches.Count == 1 && matches[0].Version == app.Version &&
+                          app.Version.Length > 0 && matches[0].Available.Length == 0 &&
+                          !ups.Any(u => Cmp.Equals(u.Id, matches[0].Id))
+                        ? StoreCheck.NoUpdate : StoreCheck.Manual;
+                }
                 var existing = ups.Select(u => u.Id).ToHashSet(Cmp);
                 ups.AddRange(list.Where(e => Cmp.Equals(e.Source, Winget.Store) &&
                     e.Available.Length > 0 && !e.Id.EndsWith('…') && existing.Add(e.Id)));

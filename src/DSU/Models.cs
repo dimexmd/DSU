@@ -2,11 +2,14 @@ namespace DSU;
 
 public enum InstallScope { Machine, User, Store, Portable }
 
+public enum StoreCheck { Pending, NoUpdate, Manual, Failed }
+
 public sealed class InstalledApp
 {
     public string Name { get; init; } = "";
     public string Version { get; init; } = "";
     public string Publisher { get; init; } = "";
+    public StoreCheck StoreResult { get; set; }
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }

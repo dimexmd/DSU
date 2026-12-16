@@ -1227,6 +1227,7 @@ public sealed class MainForm : Form
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     // up to date: the latest available version is the installed one
                     var avail = pr.Available.Length == 0 && pr.Status == RowStatus.Latest ? pr.Installed : pr.Available;
+                    if (pr.Status == RowStatus.Store && avail.Length == 0) avail = "—";
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, avail, status, source, "", "", "" })
                     {
                         Tag = pr,
@@ -1341,7 +1342,14 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdate => ("↑ " + Loc.T("rs_self_new"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
-            RowStatus.Store => (Loc.T("rs_store"), Gray, true),
+            RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
+            RowStatus.Store => r.App?.StoreResult switch
+            {
+                StoreCheck.NoUpdate => ("✓ " + Loc.T("store_none"), Green, false),
+                StoreCheck.Failed => ("⚠ " + Loc.T("sb_failed"), Orange, false),
+                StoreCheck.Manual => (Loc.T("store_verify"), Accent, false),
+                _ => (Loc.T("store_pending"), Gray, true),
+            },
             RowStatus.Component => (Loc.T("rs_component"), Gray, true),
             _ => (Loc.T("rs_ignored"), Gray, true),
         };
