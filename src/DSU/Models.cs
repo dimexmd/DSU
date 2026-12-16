@@ -7,6 +7,7 @@ public sealed class InstalledApp
     public string Name { get; init; } = "";
     public string Version { get; init; } = "";
     public string Publisher { get; init; } = "";
+    public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }
     /// <summary>DisplayIcon from the registry, main exe for portable, logo file for Store apps.</summary>

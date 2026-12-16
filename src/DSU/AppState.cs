@@ -215,11 +215,15 @@ public sealed class AppState
             }
             else
             {
-                var list = await Winget.ListOneAsync(r.Item?.Id, Classifier.SearchName(name));
+                bool store = r.Item?.Source == Winget.Store || r.Status == RowStatus.Store;
+                if (store && !Settings.SourceMsStore) return (Loc.T("store_disabled"), false);
+                var list = store ? await Winget.StoreUpgradesAsync(CancellationToken.None)
+                    : await Winget.ListOneAsync(r.Item?.Id, Classifier.SearchName(name));
                 var e = r.Item != null
                     ? list.FirstOrDefault(x => Cmp.Equals(x.Id, r.Item.Id))
                     : list.FirstOrDefault(x => Scanner.SameApp(x.Name, name));
-                if (e != null)
+                if (store && e == null) return (Loc.T("store_manual"), false);
+                if (e != null && (e.Source != Winget.Store || Settings.SourceMsStore))
                 {
                     Items.RemoveAll(i => Cmp.Equals(i.Id, e.Id));
                     if (e.Available.Length > 0)
@@ -228,7 +232,7 @@ public sealed class AppState
                             Name = e.Name.TrimEnd('…'), Id = e.Id, Current = e.Version, Available = e.Available,
                             Source = e.Source.Length > 0 ? e.Source : "winget",
                             IconKey = r.App?.Key ?? r.Item?.IconKey,
-                            State = IsSelfUpdating(e.Id, e.Name) ? UpdState.SelfUpdating : UpdState.Available,
+                            State = e.Source != Winget.Store && IsSelfUpdating(e.Id, e.Name) ? UpdState.SelfUpdating : UpdState.Available,
                             Ignored = Settings.Ignored.Contains(e.Id, Cmp),
                             Skipped = Settings.SkippedVersions.TryGetValue(e.Id, out var sv) && sv == e.Available,
                         });
@@ -325,7 +329,7 @@ public sealed class AppState
             }
             if (a.Scope == InstallScope.Store && !IsAppIgnored(a))
             {
-                rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Store, SourceText = "Store" });
+                rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Store, SourceText = "Microsoft Store" });
                 continue;
             }
             RowStatus st =
@@ -411,7 +415,7 @@ public sealed class AppState
     {
         foreach (var c in choco)
         {
-            var w = items.FirstOrDefault(i => i.Source != Choco.Src &&
+            var w = items.FirstOrDefault(i => i.Source != Choco.Src && i.Source != Winget.Store &&
                 ((c.IconKey != null && i.IconKey == c.IconKey) || Like(i.Name, c.Name)));
             if (w == null) { items.Add(c); continue; }
             bool useWinget = Settings.SourceChoice.TryGetValue(ChoiceKey(c, apps), out var ch) && ch == "winget";
@@ -736,8 +740,23 @@ public sealed class AppState
             var ups = (await Winget.GetUpgradesAsync(ct))
                 .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
                 .ToList();
+            if (Settings.SourceMsStore)
+            {
+                Stage("chk_store");
+                var store = await Winget.StoreUpgradesAsync(ct);
+                var seen = ups.Select(u => u.Id).ToHashSet(Cmp);
+                ups.AddRange(store.Where(u => seen.Add(u.Id)));
+            }
             Stage("chk_compare");
             var list = await Winget.GetListAsync(ct);
+
+            // Some winget versions report additional Store upgrades only in the installed list.
+            if (Settings.SourceMsStore)
+            {
+                var existing = ups.Select(u => u.Id).ToHashSet(Cmp);
+                ups.AddRange(list.Where(e => Cmp.Equals(e.Source, Winget.Store) &&
+                    e.Available.Length > 0 && !e.Id.EndsWith('…') && existing.Add(e.Id)));
+            }
 
             // Long ids are cut with "…" in the table: restore them from the export.
             foreach (var u in ups.Where(u => u.Id.EndsWith('…')))
@@ -766,7 +785,7 @@ public sealed class AppState
                     Current = u.Version,
                     Available = u.Available,
                     Source = u.Source.Length > 0 ? u.Source : "winget",
-                    State = IsSelfUpdating(u.Id, u.Name) ? UpdState.SelfUpdating : UpdState.Available,
+                    State = !Cmp.Equals(u.Source, Winget.Store) && IsSelfUpdating(u.Id, u.Name) ? UpdState.SelfUpdating : UpdState.Available,
                     Ignored = Settings.Ignored.Contains(u.Id, Cmp),
                     Skipped = Settings.SkippedVersions.TryGetValue(u.Id, out var sv) && sv == u.Available,
                 };
@@ -807,7 +826,7 @@ public sealed class AppState
             {
                 foreach (var it in items)
                     if (it.Source != WinUpdate.Src)
-                    it.IconKey ??= apps.FirstOrDefault(a => Scanner.SameApp(a.Name, it.Name))?.Key;
+                        it.IconKey ??= apps.FirstOrDefault(a => (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
                 MergeChoco(items, await ChocoItemsAsync(apps, prev, ct), apps);
             }
             else foreach (var a in apps) a.ChocoId = null;
@@ -897,7 +916,7 @@ public sealed class AppState
                 return d;
             });
             foreach (var it in items)
-                it.IconKey ??= apps.FirstOrDefault(a => Scanner.SameApp(a.Name, it.Name))?.Key;
+                it.IconKey ??= apps.FirstOrDefault(a => (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
             // Old bitmaps are not disposed here: the window may still be showing one (progress panel).
             IconsByKey = icons;
             IconsVersion++;
@@ -992,7 +1011,7 @@ public sealed class AppState
         var job = new Job { Items = items.Select(i => new JobItem
         {
             Id = i.Id, Name = i.Name, Source = i.Source, Install = i.Mapped,
-            Options = Settings.PackageOptions.TryGetValue(i.Id, out var o) ? o : new PackageOptions(),
+            Options = i.Source != Winget.Store && Settings.PackageOptions.TryGetValue(i.Id, out var o) ? o : new PackageOptions(),
             InstalledScope = Apps.FirstOrDefault(a => a.Key == i.IconKey)?.Scope switch
             {
                 InstallScope.Machine => "machine",
@@ -1001,9 +1020,9 @@ public sealed class AppState
             },
         }).ToList() };
 
-        if (Updater.IsAdmin())
+        if (Updater.IsAdmin() || job.Items.All(i => i.Source == Winget.Store))
         {
-            // Already elevated: install in-process, events come back to the UI thread.
+            // Already elevated or only per-user Store updates: install in-process, events come back to the UI thread.
             var sc = SynchronizationContext.Current;
             job.DeleteShortcuts = Settings.DeleteNewShortcuts;
             _ = Task.Run(() => Updater.RunAsync(job.Items, deleteShortcuts: job.DeleteShortcuts, report: e =>
@@ -1117,7 +1136,7 @@ public sealed class AppState
         {
             Time = DateTime.Now,
             Name = it.Name,
-            Method = it.Source == Choco.Src ? Choco.Display : it.Source == WinUpdate.Src ? WinUpdate.Src : "winget",
+            Method = it.Source == Winget.Store ? "Microsoft Store" : it.Source == Choco.Src ? Choco.Display : it.Source == WinUpdate.Src ? WinUpdate.Src : "winget",
             From = it.Current,
             To = it.Available,
             What = what,

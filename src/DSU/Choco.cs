@@ -32,7 +32,7 @@ public static class Choco
     public const string Display = "Chocolatey";
 
     /// <summary>Readable source name: "choco" → "Chocolatey", others as they are.</summary>
-    public static string? SourceName(string? source) => source == Src ? Display : source;
+    public static string? SourceName(string? source) => source == Winget.Store ? "Microsoft Store" : source == Src ? Display : source;
 
     static string? _path;
 

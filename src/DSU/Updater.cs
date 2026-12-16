@@ -101,7 +101,7 @@ public static class Updater
 
                 if (outcome == Winget.Outcome.Ok)
                 {
-                    var done = choco ? (waitedForBusy && what == "x_choco_ok" ? "x_busy_ok" : what)
+                    var done = it.Source == Winget.Store ? "x_store_ok" : choco ? (waitedForBusy && what == "x_choco_ok" ? "x_busy_ok" : what)
                         : what != "x_ok" ? what
                         : waitedForBusy ? "x_busy_ok"
                         : install && !it.Install ? "x_ok_install"
@@ -126,7 +126,7 @@ public static class Updater
                 // "No installed package found" (0x8A150014): the program isn't installed in the type that was asked
                 // for (e.g. "only for me" for a program installed for all users). A type the user chose by hand is
                 // kept for the first case (as before), but not for the second, where it is plainly wrong.
-                if (!choco && !install && (what is "x_noapplicable" or "x_notinstalled") &&
+                if (!choco && it.Source != Winget.Store && !install && (what is "x_noapplicable" or "x_notinstalled") &&
                     (it.Options.Scope == "" || what == "x_notinstalled"))
                 {
                     var next = ScopeOrder(it.InstalledScope).FirstOrDefault(sc => !tried.Contains(sc));
@@ -142,7 +142,7 @@ public static class Updater
                 // installed for all users, so "winget install" runs the new installer over it, the same way mapped
                 // programs are updated. Not for per-user programs: the admin helper may see another user's profile,
                 // and the copy could end up installed twice.
-                if (!choco && !install && what == "x_notinstalled" && it.InstalledScope == "machine")
+                if (!choco && it.Source != Winget.Store && !install && what == "x_notinstalled" && it.InstalledScope == "machine")
                 {
                     install = true;
                     opts = new PackageOptions { Interactive = it.Options.Interactive, SkipHash = it.Options.SkipHash };

@@ -28,6 +28,10 @@ public sealed class ProgramRow
     public string Available => Item?.Available ?? WebVersion ?? "";
     /// <summary>From the Chocolatey catalog, for programs winget doesn't know.</summary>
     public string? WebVersion { get; init; }
+    public string StoreUrl => App?.PackageFamilyName is { Length: > 0 } family
+        ? "ms-windows-store://pdp/?PFN=" + Uri.EscapeDataString(family)
+        : Item?.Source == Winget.Store ? "ms-windows-store://pdp/?ProductId=" + Uri.EscapeDataString(Item.Id)
+        : "ms-windows-store://downloadsandupdates";
     public string? WebUrl { get; init; }
     /// <summary>Direct link to the official installer (NVIDIA driver).</summary>
     public string? DownloadUrl { get; init; }

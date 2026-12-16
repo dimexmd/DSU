@@ -105,7 +105,7 @@ public static class Scanner
         try
         {
             var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation | ConvertTo-Json -Compress\"")
+                "-NoProfile -NonInteractive -Command \"Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation,PackageFamilyName | ConvertTo-Json -Compress\"")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -132,6 +132,7 @@ public static class Scanner
                     Name = display ?? PrettyStoreName(name),
                     Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
                     Scope = InstallScope.Store,
+                    PackageFamilyName = e.TryGetProperty("PackageFamilyName", out var family) ? family.GetString() : null,
                     InstallLocation = loc,
                     IconPath = logo,
                 });

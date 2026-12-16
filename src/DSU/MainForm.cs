@@ -660,6 +660,12 @@ public sealed class MainForm : Form
                 UpdateUpdateAllButton();
                 return;
             }
+            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.Store } storeRow && hit.SubItem != null &&
+                hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
+            {
+                SelfUpdate.OpenUrl(storeRow.StoreUrl);
+                return;
+            }
             if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate or RowStatus.SelfUpdate, Item: null, WebUrl: { } site } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
@@ -714,12 +720,11 @@ public sealed class MainForm : Form
         _empty.LinkClicked += (_, _) => { _search.Clear(); _search.Focus(); };
         _listHost.Controls.Add(_empty);
         _overlay.BringToFront();
-        // "✓ Проверено в …" line under the list
+        // Add the bottom status last so it reserves space before the list fills the host.
         _status.Dock = DockStyle.Bottom;
         _status.Height = LogicalToDeviceUnits(28);
         _status.ForeColor = Muted;
         _listHost.Controls.Add(_status);
-        _status.BringToFront();
         main.Controls.Add(_listHost);
         main.Controls.Add(_settings);
         _about.Dock = DockStyle.Fill;
@@ -1484,6 +1489,7 @@ public sealed class MainForm : Form
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr2)
         {
             if (pr2.Status == RowStatus.Update || (pr2.Status == RowStatus.SelfUpdate && pr2.Item != null)) it = pr2.Item;
+            else if (pr2.Status == RowStatus.Store) webUrl = pr2.StoreUrl;
             else if (pr2.Status == RowStatus.WebUpdate || (pr2.Status == RowStatus.SelfUpdate && pr2.Item == null)) webUrl = pr2.WebUrl;
         }
         if (it == null && webUrl == null)
@@ -1506,7 +1512,7 @@ public sealed class MainForm : Form
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : "btn_site"), _list.Font, br, Accent,
+        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : e.Item?.Tag is ProgramRow { Status: RowStatus.Store } ? "btn_store" : "btn_site"), _list.Font, br, Accent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
@@ -1602,7 +1608,7 @@ public sealed class MainForm : Form
             if (rowsSel.Count == 1 && fi.AltSource != null)
                 _menu.Items.Add(Loc.F("menu_switch_src", Choco.SourceName(fi.AltSource)!, fi.AltAvailable ?? ""), null,
                     (_, _) => _state.SwitchSource(fi)).Enabled = !busy;
-            if (fi.Source != Choco.Src) // install type / silent / hash are winget's options
+            if (fi.Source != Choco.Src && fi.Source != Winget.Store) // install type / silent / hash are winget's options
                 _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
                 {
                     var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();
@@ -1648,6 +1654,8 @@ public sealed class MainForm : Form
             }).Enabled = !busy;
         if (first.DownloadUrl is { } dlUrl)
             _menu.Items.Add(Loc.T("menu_nv_download"), null, (_, _) => SelfUpdate.OpenUrl(dlUrl));
+        if (first.Status == RowStatus.Store || first.Item?.Source == Winget.Store)
+            _menu.Items.Add(Loc.T("menu_store"), null, (_, _) => SelfUpdate.OpenUrl(first.StoreUrl));
         if (first.WebUrl is { } siteUrl)
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         if (rowsSel.Count == 1)
@@ -1889,9 +1897,9 @@ public sealed class MainForm : Form
         var restartBtn = Btn(Loc.T("btn_restart"), Restart, first: true);
         var restartRow = new SRow(Loc.T("theme_restart"), null, restartBtn) { Shown = WouldBeDark(s.Theme) != Theme.IsDark };
         restartRow.Title.ForeColor = Orange;
-        look.Add(new SRow(Loc.T("set_lang"), null, Combo(190, new[] { "Русский", "Română" }, Loc.Lang == "ro" ? 1 : 0, i =>
+        look.Add(new SRow(Loc.T("set_lang"), null, Combo(190, new[] { "English", "Română", "Русский" }, Loc.Lang switch { "en" => 0, "ro" => 1, _ => 2 }, i =>
         {
-            var l = i == 1 ? "ro" : "ru";
+            var l = i switch { 0 => "en", 1 => "ro", _ => "ru" };
             if (l != Loc.Lang) BeginInvoke(new Action(() => SetLanguage(l)));
         })));
         look.Add(new SRow(Loc.T("set_theme"), null, Combo(190, themeNames, Math.Max(0, Array.IndexOf(themeKeys, s.Theme)), i =>

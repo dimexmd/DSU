@@ -108,6 +108,17 @@ public static class Winget
 
     const string Common = "--accept-source-agreements --disable-interactivity";
 
+    public const string Store = "msstore";
+
+    public static async Task<List<WingetEntry>> StoreUpgradesAsync(CancellationToken ct)
+    {
+        var (_, output) = await RunAsync($"upgrade --source {Store} --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        SaveLast("winget-store.txt", output);
+        // With one source winget can omit the Source column.
+        return ParseTable(output, storeOnly: true)
+            .Where(e => e.Available.Length > 0 && Regex.IsMatch(e.Id, "^[A-Za-z0-9]{12,14}$")).ToList();
+    }
+
     public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct)
     {
         var (_, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
@@ -163,7 +174,7 @@ public static class Winget
     /// Parses winget's text table. Headers are localized, so columns are found by position:
     /// Name, Id, Version, [Available], Source.
     /// </summary>
-    public static List<WingetEntry> ParseTable(string text)
+    public static List<WingetEntry> ParseTable(string text, bool storeOnly = false)
     {
         var res = new List<WingetEntry>();
         var lines = text.Replace("\r\n", "\n").Split('\n')
@@ -175,7 +186,7 @@ public static class Winget
         var header = lines[dash - 1];
         var cols = Regex.Matches(header, @"\S+").Select(m => m.Index).ToList();
         if (cols.Count < 4) return res;
-        bool hasAvailable = cols.Count >= 5;
+        bool hasAvailable = storeOnly || cols.Count >= 5;
 
         for (int i = dash + 1; i < lines.Count; i++)
         {
@@ -196,7 +207,7 @@ public static class Winget
                 Id = Col(1),
                 Version = Col(2),
                 Available = hasAvailable ? Col(3) : "",
-                Source = hasAvailable ? Col(4) : Col(3),
+                Source = storeOnly ? Store : hasAvailable ? Col(4) : Col(3),
             };
             if (e.Id.Length == 0 || e.Name.Length == 0) continue;
             res.Add(e);
