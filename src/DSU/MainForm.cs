@@ -381,6 +381,73 @@ public sealed class MainForm : Form
     readonly PictureBox _hdrIcon = new();
     readonly Panel _searchBox = new();
     readonly Dictionary<Filter, StatCard> _cards = new();
+    static string? ProgramPath(InstalledApp app)
+    {
+        if (app.Scope == InstallScope.Portable) return app.IconPath;
+        if (app.IconPath is { Length: > 0 } spec)
+        {
+            var (path, _) = Icons.ParseSpec(spec);
+            if (Path.IsPathFullyQualified(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(path).StartsWith("unins", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                return path;
+        }
+        if (app.InstallLocation is not { Length: > 0 } dir) return null;
+        dir = Environment.ExpandEnvironmentVariables(dir);
+        if (!Path.IsPathFullyQualified(dir) || !Directory.Exists(dir)) return null;
+        try
+        {
+            var files = Directory.EnumerateFiles(dir, "*.exe")
+                .Where(f => !Path.GetFileName(f).StartsWith("unins", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (files.Length == 1) return files[0];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return Loc.T("card_folder") + " · " + dir;
+    }
+
+    void BindProgramPathTip()
+    {
+        var tip = new ToolTip { ShowAlways = true, StripAmpersands = false };
+        var delay = new System.Windows.Forms.Timer { Interval = 450 };
+        ListViewItem? target = null;
+        ListViewItem? NameAt(Point pt)
+        {
+            if (_view != View.Programs || !_list.Visible || !_list.ClientRectangle.Contains(pt)) return null;
+            var hit = _list.HitTest(pt);
+            return hit.Item?.Tag is ProgramRow { App: not null } && hit.SubItem == hit.Item.SubItems[0]
+                ? hit.Item : null;
+        }
+        void ResetTip()
+        {
+            delay.Stop();
+            if (target != null) tip.Hide(_list);
+            target = null;
+        }
+        _list.MouseMove += (_, e) =>
+        {
+            var item = NameAt(e.Location);
+            if (target == item) return;
+            ResetTip();
+            target = item;
+            if (target != null) delay.Start();
+        };
+        delay.Tick += async (_, _) =>
+        {
+            delay.Stop();
+            var item = target;
+            if (item?.Tag is not ProgramRow { App: { } app }) return;
+            var path = await Task.Run(() => ProgramPath(app));
+            if (path == null || _list.IsDisposed || item != target || !ContainsFocus) return;
+            var pt = _list.PointToClient(Cursor.Position);
+            if (NameAt(pt) == item) tip.Show(path, _list, pt.X + 12, pt.Y + 20, 10000);
+        };
+        _list.MouseLeave += (_, _) => ResetTip();
+        _list.MouseWheel += (_, _) => ResetTip();
+        _list.MouseDown += (_, _) => ResetTip();
+        _list.VisibleChanged += (_, _) => ResetTip();
+        Deactivate += (_, _) => ResetTip();
+        _list.Disposed += (_, _) => { delay.Dispose(); tip.Dispose(); };
+    }
+
     readonly ToolTip _tips = new();
 
     Control BuildMain()
@@ -586,6 +653,7 @@ public sealed class MainForm : Form
         _listHost.Padding = new Padding(1);
         _listHost.BackColor = Theme.P.Border;
         _list.ContextMenuStrip = _menu;
+        BindProgramPathTip();
         // double-click: program card (with "Обновить" inside when there is an update)
         _list.DoubleClick += async (_, _) =>
         {

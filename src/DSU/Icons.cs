@@ -47,7 +47,7 @@ public static class Icons
     }
 
     /// <summary>"C:\x\app.exe",0 / C:\x\app.ico / %SystemRoot%\x.dll,-101</summary>
-    static (string path, int index) ParseSpec(string spec)
+    internal static (string path, int index) ParseSpec(string spec)
     {
         spec = Environment.ExpandEnvironmentVariables(spec.Trim());
         int index = 0;

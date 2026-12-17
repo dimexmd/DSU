@@ -165,6 +165,26 @@ public static class Scanner
             !Regex.IsMatch(name, @"(?:^|[-_. ])(?:setup|install|installer|update|updater)(?:$|[-_. 0-9])|(?:helper|crashpad_handler|crashreporter|service|elevate)$", RegexOptions.IgnoreCase);
     }
 
+    internal static string PortableVersion(string file, string version)
+    {
+        // mp3DirectCut encodes release 2.40 as 2.4.0.0 in its PE version resource.
+        if (!Path.GetFileName(file).Equals("mp3DirectCut.exe", StringComparison.OrdinalIgnoreCase))
+            return version;
+        return Regex.Replace(version, @"^2\.(\d)\.(\d)\.0$", "2.${1}${2}");
+    }
+
+    static string PortableIdentity(InstalledApp app)
+    {
+        var path = app.IconPath!;
+        // Sysinternals ships the same tool in x86, x64 and ARM64 variants.
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var basic = Regex.Replace(stem, @"(?:64a?|32)$", "", RegexOptions.IgnoreCase);
+        if (basic.Length > 0 && (app.Name.Equals(basic, StringComparison.OrdinalIgnoreCase)
+            || app.Name.Equals(stem, StringComparison.OrdinalIgnoreCase)))
+            return Path.Combine(app.InstallLocation!, basic) + "|" + app.Version + "|" + app.Publisher;
+        return path;
+    }
+
     // A selected directory can contain standalone tools as well as one folder per app.
     internal static List<InstalledApp> ScanPortable(IEnumerable<string> roots)
     {
@@ -181,7 +201,7 @@ public static class Scanner
                 apps.Add(new InstalledApp
                 {
                     Name = string.IsNullOrWhiteSpace(info.ProductName) ? Path.GetFileNameWithoutExtension(exe) : info.ProductName.Trim(),
-                    Version = (version ?? "").Trim().Split(' ', '+')[0],
+                    Version = PortableVersion(exe, (version ?? "").Trim().Split(' ', '+')[0]),
                     Publisher = info.CompanyName?.Trim() ?? "",
                     Scope = InstallScope.Portable,
                     InstallLocation = Path.GetDirectoryName(exe),
@@ -203,7 +223,8 @@ public static class Scanner
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
-        return apps;
+        return apps.GroupBy(PortableIdentity, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderBy(a => a.IconPath!.Length).First()).ToList();
     }
 
     // Query bundles registered for the current user if PowerShell omitted the parent.
