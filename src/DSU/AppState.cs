@@ -678,6 +678,7 @@ public sealed class AppState
             var c = JsonSerializer.Deserialize<Cache>(File.ReadAllText(CachePath));
             if (c == null) return;
             Apps = c.Apps;
+            foreach (var app in Apps) app.RestoreCatalogVersion();
             foreach (var i in c.Items)
             {
                 if (i.State is not (UpdState.SelfUpdating or UpdState.Failed)) i.State = UpdState.Available;

@@ -14,6 +14,19 @@ public sealed class InstalledApp
     public string? BundleVersion { get; init; }
     public string? CatalogDiagnostic { get; set; }
     public string? CatalogVersion { get; set; }
+
+    // Builds through test-42 kept older catalog versions only in the diagnostic.
+    internal void RestoreCatalogVersion()
+    {
+        const string prefix = "older:";
+        if (Scope == InstallScope.Store && CatalogVersion == null &&
+            CatalogDiagnostic?.StartsWith(prefix, StringComparison.Ordinal) == true &&
+            System.Version.TryParse(CatalogDiagnostic[prefix.Length..], out var catalog) &&
+            System.Version.TryParse(BundleVersion ?? Version, out var installed) &&
+            catalog.Revision >= 0 && catalog < installed)
+            CatalogVersion = catalog.ToString();
+    }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsWingetSource => Scope == InstallScope.Store &&
         (string.Equals(PackageFamilyName, "Microsoft.Winget.Source_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase) ||
