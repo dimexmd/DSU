@@ -207,6 +207,7 @@ public static class Loc
         ["shortcut_open"] = ("Open the selected program’s details", "Открыть карточку выбранной программы", "Deschide detaliile programului selectat"),
         ["shortcut_ignore"] = ("Ignore or stop ignoring selected programs", "Игнорировать выбранные программы или снять игнорирование", "Ignoră sau nu mai ignora programele selectate"),
         ["shortcut_clear"] = ("Clear search", "Очистить поиск", "Șterge căutarea"),
+        ["audio_component"] = ("Audio driver companion app", "Панель управления звуком", "Panou de control audio"),
         ["store_driver_note"] = ("Store lists {0} for this branch. Open Store to check compatibility with your audio driver.", "В каталоге есть версия {0} для этой ветки. Проверьте в Store, подходит ли она для вашего аудиодрайвера.", "Catalogul include versiunea {0} pentru această ramură. Verificați în Store compatibilitatea cu driverul audio."),
         ["store_older_note"] = ("The installed version is newer than {0} in the Store catalog.", "Установленная версия новее версии {0} из каталога Store.", "Versiunea instalată este mai nouă decât versiunea {0} din catalogul Store."),
         ["about_author_h"] = ("Author", "Автор", "Autor"),

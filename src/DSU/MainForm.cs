@@ -1347,8 +1347,8 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
-            RowStatus.Store when StoreCatalog.IsRealtek(r.App?.PackageFamilyName) && r.App?.CatalogVersion != null
-                => (Loc.T("store_verify"), Gray, false),
+            RowStatus.Component when r.StorePage && StoreCatalog.IsRealtek(r.App?.PackageFamilyName)
+                => (Loc.T("audio_component"), Gray, true),
             RowStatus.Store when r.App?.StoreResult != StoreCheck.NoUpdate && r.App?.CatalogDiagnostic is { } diag =>
                 diag switch
                 {

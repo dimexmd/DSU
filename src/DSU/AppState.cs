@@ -387,7 +387,7 @@ public sealed class AppState
                 var comparison = available == null ? 0 : Classifier.CompareVersions(available, a.BundleVersion ?? a.Version);
                 // Realtek publishes parallel hardware-specific releases. Only a direct offer can confirm eligibility.
                 bool manual = comparison > 0 && StoreCatalog.IsRealtek(a.PackageFamilyName);
-                var status = available == null || manual ? RowStatus.Store :
+                var status = manual ? RowStatus.Component : available == null ? RowStatus.Store :
                     comparison <= 0 ? RowStatus.Latest : RowStatus.WebUpdate;
                 var note = manual ? Loc.F("store_driver_note", available!) :
                     comparison < 0 ? Loc.F("store_older_note", available!) : null;
