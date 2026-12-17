@@ -660,7 +660,7 @@ public sealed class MainForm : Form
                 UpdateUpdateAllButton();
                 return;
             }
-            if (hit.Item?.Tag is ProgramRow { StorePage: true } storeRow && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { ShowStoreButton: true } storeRow && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
                 SelfUpdate.OpenUrl(storeRow.StoreUrl);
@@ -1514,7 +1514,7 @@ public sealed class MainForm : Form
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr2)
         {
             if (pr2.Status == RowStatus.Update || (pr2.Status == RowStatus.SelfUpdate && pr2.Item != null)) it = pr2.Item;
-            else if (pr2.StorePage) webUrl = pr2.StoreUrl;
+            else if (pr2.ShowStoreButton) webUrl = pr2.StoreUrl;
             else if (pr2.Status == RowStatus.WebUpdate || (pr2.Status == RowStatus.SelfUpdate && pr2.Item == null)) webUrl = pr2.WebUrl;
         }
         if (it == null && webUrl == null)
@@ -1537,7 +1537,7 @@ public sealed class MainForm : Form
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : e.Item?.Tag is ProgramRow { StorePage: true } ? "btn_store" : "btn_site"), _list.Font, br, Accent,
+        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : e.Item?.Tag is ProgramRow { ShowStoreButton: true } ? "btn_store" : "btn_site"), _list.Font, br, Accent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
