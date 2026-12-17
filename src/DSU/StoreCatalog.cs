@@ -20,7 +20,7 @@ internal static class StoreCatalog
 
     public static async Task ScanAsync(IEnumerable<InstalledApp> apps)
     {
-        var packages = apps.Where(a => a.Scope == InstallScope.Store).ToArray();
+        var packages = apps.Where(a => a.Scope == InstallScope.Store && !a.IsWingetSource).ToArray();
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         try
         {

@@ -893,8 +893,11 @@ public sealed class MainForm : Form
         Card(Filter.Unknown, unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned, "card_unknown");
         Card(Filter.Ignored, ign, r => r.Status == RowStatus.Ignored, "card_ignored");
 
+        int catalogOnly = _rows.Count(r => r.StorePage && r.Status == RowStatus.WebUpdate);
         _title.Text = _view switch
         {
+            View.Programs when catalogOnly > 0 && catalogOnly == upd => Loc.F("hdr_store_only", catalogOnly),
+            View.Programs when catalogOnly > 0 => Loc.F("hdr_store_mixed", upd - catalogOnly, catalogOnly),
             View.Programs => upd > 0 ? Loc.F("hdr_updates_n", upd) : Loc.T("hdr_no_updates"),
             View.Log => Loc.T("hdr_log"),
             View.About => Loc.T("hdr_about"),
@@ -1678,10 +1681,13 @@ public sealed class MainForm : Form
             _menu.Items.Add(Loc.T("menu_store"), null, (_, _) => SelfUpdate.OpenUrl(first.StoreUrl));
         if (first.WebUrl is { } siteUrl)
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
-        if (rowsSel.Count == 1)
-            _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(first)).Enabled = !busy;
-        else
-            _menu.Items.Add(Loc.F("menu_check_many", rowsSel.Count), null, async (_, _) => await CheckMany(rowsSel)).Enabled = !busy;
+        if (first.StorePage)
+            _menu.Items.Add(Loc.T("store_library"), null, (_, _) => SelfUpdate.OpenUrl("ms-windows-store://downloadsandupdates"));
+        var checkable = rowsSel.Where(r => r.App?.IsWingetSource != true).ToList();
+        if (checkable.Count == 1)
+            _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(checkable[0])).Enabled = !busy;
+        else if (checkable.Count > 1)
+            _menu.Items.Add(Loc.F("menu_check_many", checkable.Count), null, async (_, _) => await CheckMany(checkable)).Enabled = !busy;
         var removable = rowsSel.Where(x => x.App != null && Uninstaller.CanUninstall(x.App)).Select(x => x.App!).ToList();
         if (rowsSel.Count > 1 && removable.Count > 1)
         {

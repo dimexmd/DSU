@@ -24,7 +24,7 @@ public sealed class ProgramRow
     public InstalledApp? App { get; init; }
     public UpdateItem? Item { get; init; }
     public RowStatus Status { get; init; }
-    public bool StorePage => Item == null && App?.Scope == InstallScope.Store && Status != RowStatus.Ignored;
+    public bool StorePage => Item == null && App is { Scope: InstallScope.Store, IsWingetSource: false } && Status != RowStatus.Ignored;
     public string Installed => StorePage && WebVersion != null && App?.BundleVersion is { } bundle ? bundle :
         Item?.Current is { Length: > 0 } c ? c : App?.Version ?? "";
     public string Available => Item?.Available ?? WebVersion ?? "";

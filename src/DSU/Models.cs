@@ -14,6 +14,10 @@ public sealed class InstalledApp
     public string? BundleVersion { get; init; }
     public string? CatalogDiagnostic { get; set; }
     public string? CatalogVersion { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsWingetSource => Scope == InstallScope.Store &&
+        (string.Equals(PackageFamilyName, "Microsoft.Winget.Source_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(PackageFamilyName, "Microsoft.Winget.Fonts.Source_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase));
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }

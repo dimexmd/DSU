@@ -164,6 +164,7 @@ public sealed class AppState
     {
         var name = r.Name;
         if (Checking || JobRunning) return ("", false);
+        if (r.App?.IsWingetSource == true) return (Loc.T("winget_component"), false);
         try
         {
             if (r.SourceText == NvidiaSource)
@@ -316,6 +317,16 @@ public sealed class AppState
         foreach (var a in Apps)
         {
             if (!used.Add(a.Key)) continue;
+            if (a.IsWingetSource)
+            {
+                rows.Add(new ProgramRow
+                {
+                    Name = a.Name, App = a, SourceText = "winget",
+                    Status = IsAppIgnored(a) ? RowStatus.Ignored : RowStatus.Component,
+                    Note = Loc.T("winget_component")
+                });
+                continue;
+            }
             if (!nvShown && Nvidia.IsDriverApp(a) && NvidiaRow(a) is { } nr)
             {
                 rows.Add(nr);
