@@ -215,8 +215,19 @@ public sealed class AppState
             }
             else
             {
-                bool store = r.Item?.Source == Winget.Store || r.Status == RowStatus.Store;
+                bool store = r.Item?.Source == Winget.Store || r.App?.Scope == InstallScope.Store;
                 if (store && !Settings.SourceMsStore) return (Loc.T("store_disabled"), false);
+                if (r.Item == null && r.App is { Scope: InstallScope.Store } package)
+                {
+                    package.CatalogVersion = await StoreCatalog.CheckAsync(package);
+                    if (package.CatalogVersion is { } version)
+                    {
+                        SaveCache();
+                        Raise();
+                        return version == (package.BundleVersion ?? package.Version)
+                            ? (Loc.T("store_none"), false) : (Loc.F("one_update", name, version), true);
+                    }
+                }
                 List<WingetEntry> list;
                 if (store)
                 {
@@ -357,7 +368,15 @@ public sealed class AppState
             }
             if (a.Scope == InstallScope.Store && !IsAppIgnored(a))
             {
-                rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Store, SourceText = "Microsoft Store" });
+                var available = Settings.SourceMsStore ? a.CatalogVersion : null;
+                var status = available == null ? RowStatus.Store :
+                    available == (a.BundleVersion ?? a.Version) ? RowStatus.Latest : RowStatus.WebUpdate;
+                rows.Add(new ProgramRow
+                {
+                    Name = a.Name, App = a, Status = status, SourceText = "Microsoft Store",
+                    WebVersion = available,
+                    Note = available != null && a.BundleVersion != null ? Loc.F("store_bundle", a.Version) : null
+                });
                 continue;
             }
             RowStatus st =
@@ -701,6 +720,8 @@ public sealed class AppState
         {
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
             a.ChocoId = o?.ChocoId;
+            if (a.PackageFamilyName == o?.PackageFamilyName && a.BundleVersion == o?.BundleVersion)
+                a.CatalogVersion = o?.CatalogVersion;
             a.StoreResult = o?.StoreResult ?? StoreCheck.Pending;
         }
 
@@ -733,6 +754,10 @@ public sealed class AppState
             var folders = Settings.PortableFolders.ToList();
             var apps = await Task.Run(() => Scanner.Scan(folders));
 
+            var catalogTask = Settings.SourceMsStore
+                ? StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray())
+                : Task.CompletedTask;
+
             // NVIDIA driver: its own source, works even without winget.
             if (Settings.SourceNvidia)
             {
@@ -746,6 +771,7 @@ public sealed class AppState
             {
                 foreach (var app in apps.Where(a => a.Scope == InstallScope.Store))
                     app.StoreResult = StoreCheck.Failed;
+                await catalogTask;
                 // Without winget, Chocolatey (if it is here) still works.
                 if (Settings.SourceChoco && Choco.FindExe() != null)
                 {
@@ -783,6 +809,7 @@ public sealed class AppState
             Stage("chk_compare");
             var list = await Winget.GetListAsync(ct);
 
+            await catalogTask;
             // Some winget versions report additional Store upgrades only in the installed list.
             if (Settings.SourceMsStore)
             {

@@ -105,7 +105,7 @@ public static class Scanner
         try
         {
             var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation,PackageFamilyName | ConvertTo-Json -Compress\"")
+                "-NoProfile -NonInteractive -Command \"$bundles = @{}; Get-AppxPackage -PackageTypeFilter Bundle -ErrorAction SilentlyContinue | ForEach-Object { $bundles[$_.PackageFamilyName] = [string]$_.Version }; Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation,PackageFamilyName,@{n='Arch';e={[string]$_.Architecture}},@{n='Bundle';e={$bundles[$_.PackageFamilyName]}} | ConvertTo-Json -Compress\"")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -132,6 +132,8 @@ public static class Scanner
                     Name = display ?? PrettyStoreName(name),
                     Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
                     Scope = InstallScope.Store,
+                    PackageArchitecture = e.TryGetProperty("Arch", out var arch) ? arch.GetString() : null,
+                    BundleVersion = e.TryGetProperty("Bundle", out var bundle) ? bundle.GetString() : null,
                     PackageFamilyName = e.TryGetProperty("PackageFamilyName", out var family) ? family.GetString() : null,
                     InstallLocation = loc,
                     IconPath = logo,

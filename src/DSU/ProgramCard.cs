@@ -71,6 +71,7 @@ public sealed class ProgramCard : Form
         B(Loc.T("card_close"), Close);
         if (r.App?.InstallLocation is { Length: > 0 } dir && Directory.Exists(dir))
             B(Loc.T("menu_open_folder"), () => { try { System.Diagnostics.Process.Start("explorer.exe", $"\"{dir}\""); } catch { } });
+        if (r.StorePage) B(Loc.T("btn_store"), () => SelfUpdate.OpenUrl(r.StoreUrl));
         if (r.WebUrl is { } site) B(Loc.T("btn_site"), () => SelfUpdate.OpenUrl(site));
         if (r.DownloadUrl is { } dl) B(Loc.T("btn_nv_download"), () => SelfUpdate.OpenUrl(dl));
         if (canUpdate) B(Loc.T("menu_update"), () => { UpdateRequested = true; Close(); });

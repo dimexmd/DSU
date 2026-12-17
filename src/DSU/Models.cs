@@ -10,6 +10,9 @@ public sealed class InstalledApp
     public string Version { get; init; } = "";
     public string Publisher { get; init; } = "";
     public StoreCheck StoreResult { get; set; }
+    public string? PackageArchitecture { get; init; }
+    public string? BundleVersion { get; init; }
+    public string? CatalogVersion { get; set; }
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }

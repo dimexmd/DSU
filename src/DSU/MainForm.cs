@@ -660,7 +660,7 @@ public sealed class MainForm : Form
                 UpdateUpdateAllButton();
                 return;
             }
-            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.Store } storeRow && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { StorePage: true } storeRow && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
                 SelfUpdate.OpenUrl(storeRow.StoreUrl);
@@ -1336,6 +1336,7 @@ public sealed class MainForm : Form
         return r.Status switch
         {
             RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
+            RowStatus.WebUpdate when r.StorePage => ("↑ " + Loc.T("store_new"), Red, false),
             RowStatus.WebUpdate => ("↑ " + Loc.T(r.Major ? "rs_web_major" : "rs_web"), Red, false),
             RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),
             RowStatus.Abandoned => ("⚠ " + Loc.T("rs_abandoned"), Orange, false),
@@ -1497,7 +1498,7 @@ public sealed class MainForm : Form
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr2)
         {
             if (pr2.Status == RowStatus.Update || (pr2.Status == RowStatus.SelfUpdate && pr2.Item != null)) it = pr2.Item;
-            else if (pr2.Status == RowStatus.Store) webUrl = pr2.StoreUrl;
+            else if (pr2.StorePage) webUrl = pr2.StoreUrl;
             else if (pr2.Status == RowStatus.WebUpdate || (pr2.Status == RowStatus.SelfUpdate && pr2.Item == null)) webUrl = pr2.WebUrl;
         }
         if (it == null && webUrl == null)
@@ -1520,7 +1521,7 @@ public sealed class MainForm : Form
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
-        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : e.Item?.Tag is ProgramRow { Status: RowStatus.Store } ? "btn_store" : "btn_site"), _list.Font, br, Accent,
+        TextRenderer.DrawText(g, Loc.T(it != null ? "menu_update" : e.Item?.Tag is ProgramRow { StorePage: true } ? "btn_store" : "btn_site"), _list.Font, br, Accent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
@@ -1662,7 +1663,7 @@ public sealed class MainForm : Form
             }).Enabled = !busy;
         if (first.DownloadUrl is { } dlUrl)
             _menu.Items.Add(Loc.T("menu_nv_download"), null, (_, _) => SelfUpdate.OpenUrl(dlUrl));
-        if (first.Status == RowStatus.Store || first.Item?.Source == Winget.Store)
+        if (first.StorePage || first.Item?.Source == Winget.Store)
             _menu.Items.Add(Loc.T("menu_store"), null, (_, _) => SelfUpdate.OpenUrl(first.StoreUrl));
         if (first.WebUrl is { } siteUrl)
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
