@@ -106,12 +106,19 @@ public sealed class AppState
     }
 
     /// <summary>"Пропустить эту версию": hide this one version; the next one shows again.</summary>
-    public void SetSkipped(UpdateItem it, bool on)
+    public void SetSkipped(IEnumerable<ProgramRow> rows, bool on)
     {
-        Settings.SkippedVersions.Remove(it.Id);
-        if (on) Settings.SkippedVersions[it.Id] = it.Available;
+        foreach (var row in rows)
+        {
+            if (row.SkipKey is not { } key || row.Available.Length == 0) continue;
+            if (on && row.Status is (RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate))
+                Settings.SkippedVersions[key] = row.Available;
+            else if (!on && row.VersionSkipped)
+                Settings.SkippedVersions.Remove(key);
+            else continue;
+            if (row.Item != null) row.Item.Skipped = on;
+        }
         Settings.Save();
-        it.Skipped = on;
         Raise();
     }
 
@@ -202,6 +209,7 @@ public sealed class AppState
                         Mapped = true, IconKey = r.App.Key,
                         State = IsSelfUpdating(mid) ? UpdState.SelfUpdating : UpdState.Available,
                         Ignored = Settings.Ignored.Contains(mid, Cmp),
+                        Skipped = Settings.SkippedVersions.TryGetValue(mid, out var mappedSkip) && mappedSkip == latest,
                     });
             }
             else if (r.SourceText == Chocolatey.WebSource || (r.App != null && (IsPlainUnknown(r.App) || IsUncheckedSelf(r.App))))
@@ -422,6 +430,7 @@ public sealed class AppState
                 Version = Gpu.Driver, Publisher = "NVIDIA Corporation", Scope = InstallScope.Machine, Recognized = true,
             }) is { } synthetic)
             rows.Add(synthetic);
+        foreach (var row in rows) row.ApplyCatalogSkip(Settings.SkippedVersions);
         return rows;
     }
 
@@ -1027,6 +1036,7 @@ public sealed class AppState
                             {
                                 Name = d.Title, Id = d.Id, Current = "", Available = d.Version, Source = WinUpdate.Src,
                                 State = UpdState.Available, Ignored = Settings.Ignored.Contains(d.Id, Cmp),
+                                Skipped = Settings.SkippedVersions.TryGetValue(d.Id, out var driverSkip) && driverSkip == d.Version,
                             };
                             if (prev.TryGetValue(d.Id, out var pw) && pw.State == UpdState.Failed) { wi.State = UpdState.Failed; wi.Note = pw.Note; }
                             items.Add(wi);

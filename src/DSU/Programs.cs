@@ -23,7 +23,27 @@ public sealed class ProgramRow
     public string Name { get; init; } = "";
     public InstalledApp? App { get; init; }
     public UpdateItem? Item { get; init; }
-    public RowStatus Status { get; init; }
+    public RowStatus Status { get; internal set; }
+    public bool VersionSkipped => Item is { Skipped: true, Ignored: false } || CatalogSkipped;
+    bool CatalogSkipped { get; set; }
+
+    // Keep the identity independent of the installed version and translated source label.
+    internal string? SkipKey => Item?.Id ?? (App == null ? null : App.Scope switch
+    {
+        InstallScope.Portable => "portable|" + (App.IconPath ?? App.Name),
+        InstallScope.Store => "store|" + (App.PackageFamilyName ?? App.Name),
+        _ => "web|" + App.Name
+    });
+
+    internal void ApplyCatalogSkip(Dictionary<string, string> versions)
+    {
+        if (Item == null && Status is (RowStatus.WebUpdate or RowStatus.SelfUpdate) &&
+            Available.Length > 0 && SkipKey is { } key && versions.TryGetValue(key, out var v) && v == Available)
+        {
+            CatalogSkipped = true;
+            Status = RowStatus.Ignored;
+        }
+    }
     public bool StorePage => Item == null && App is { Scope: InstallScope.Store, IsWingetSource: false } && Status != RowStatus.Ignored;
     public bool ShowStoreButton => StorePage && Status != RowStatus.Latest;
     public string Installed => StorePage && WebVersion != null && App?.BundleVersion is { } bundle ? bundle :

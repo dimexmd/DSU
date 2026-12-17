@@ -222,7 +222,8 @@ public sealed class MainForm : Form
         bool unignore = rows[0].Status == RowStatus.Ignored;
         foreach (var r in rows)
         {
-            if (r.Item != null) _state.SetIgnored(r.Item, !unignore);
+            if (unignore && r.VersionSkipped) _state.SetSkipped(new[] { r }, false);
+            else if (r.Item != null) _state.SetIgnored(r.Item, !unignore);
             else if (r.App != null) _state.SetAppIgnored(new[] { r.App }, !unignore);
         }
     }
@@ -1390,8 +1391,8 @@ public sealed class MainForm : Form
     /// <summary>Text and color of the "Статус" column; dim = the whole row in gray.</summary>
     (string text, Color color, bool dim) StatusOf(ProgramRow r)
     {
-        if (r.Item is { Skipped: true } sk && !sk.Ignored)
-            return (Loc.F("rs_skipped", sk.Available), Gray, true);
+        if (r.VersionSkipped)
+            return (Loc.F("rs_skipped", r.Available), Gray, true);
         if (r.Status == RowStatus.Update && r.Item is { } it)
         {
             return it.State switch
@@ -1697,9 +1698,6 @@ public sealed class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
-            if (first.Status is RowStatus.Update or RowStatus.SelfUpdate || fi.Skipped)
-                _menu.Items.Add(Loc.F(fi.Skipped ? "menu_unskip" : "menu_skip", fi.Available), null,
-                    (_, _) => { foreach (var i in items) _state.SetSkipped(i, !fi.Skipped); });
             _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
             if (rowsSel.Count == 1 && fi.AltSource != null)
                 _menu.Items.Add(Loc.F("menu_switch_src", Choco.SourceName(fi.AltSource)!, fi.AltAvailable ?? ""), null,
@@ -1723,7 +1721,7 @@ public sealed class MainForm : Form
         else if (first.App is { } app)
         {
             var apps = rowsSel.Where(r => r.Item == null && r.App != null).Select(r => r.App!).ToList();
-            bool ignored = first.Status == RowStatus.Ignored;
+            bool ignored = _state.IsAppIgnored(app);
             _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
             if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
                 first.SourceText != AppState.NvidiaSource)
@@ -1740,6 +1738,11 @@ public sealed class MainForm : Form
                 }).Enabled = !busy;
             }
         }
+
+        if (first.Available.Length > 0 && (first.VersionSkipped ||
+            first.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate))
+            _menu.Items.Add(Loc.F(first.VersionSkipped ? "menu_unskip" : "menu_skip", first.Available), null,
+                (_, _) => _state.SetSkipped(rowsSel, !first.VersionSkipped)).Enabled = !busy;
 
         if (rowsSel.Count == 1 && _state.ChocoInstallId(first) is { } chocoId)
             _menu.Items.Add(Loc.F("menu_choco_install", first.Available), null, async (_, _) =>

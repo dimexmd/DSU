@@ -6,6 +6,7 @@ Portable Windows app that finds installed programs and keeps them up to date.
 - Adding or removing a portable folder refreshes the program list. DSU scans standalone EXEs in that folder and looks for a main EXE in each immediate subfolder or its bin directory.
 - Hover over a program name to see its executable path or, if unavailable, its installation folder.
 - Checks updates through winget and Chocolatey.
+- Right-click an update and choose “Skip version” to hide only that version. Restore it under Ignored. Portable copies are tracked by executable path.
 - Checks Microsoft Store via the Microsoft Display Catalog and winget. With Store checks enabled, DSU sends package family names and the Windows region to Microsoft. It filters catalog results by architecture and minimum Windows version. For bundles, both version columns show bundle versions and the app card shows the installed app version.
 - Updates offered by winget can be installed individually or with Update all. For catalog-only updates use the Store button. Microsoft Store determines device eligibility and rollout. Missing or incompatible catalog data does not confirm that an app is current.
 - Installs updates one at a time; if another installation is running (code 1618) it waits and retries.
