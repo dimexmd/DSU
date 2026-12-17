@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace DSU;
@@ -24,11 +25,8 @@ public static class Scanner
         foreach (var a in ScanStore())
             if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
 
-        foreach (var folder in portableFolders)
-            foreach (var a in ScanPortable(folder))
-                if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
-
-        return MergeDuplicates(list).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return MergeDuplicates(list).Concat(ScanPortable(portableFolders))
+            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     /// <summary>
@@ -159,36 +157,55 @@ public static class Scanner
 
     static readonly string[] SkipExe = { "unins", "uninst", "update", "crash", "helper", "setup", "install", "report", "elevat", "service" };
 
-    /// <summary>Each subfolder = one program; version is read from its main .exe.</summary>
-    static List<InstalledApp> ScanPortable(string root)
+    static bool IsPortableCandidate(string file)
     {
-        var res = new List<InstalledApp>();
-        try
+        var name = Path.GetFileNameWithoutExtension(file);
+        // Product names like RevoUninstaller and IObitUninstaller are legitimate tools.
+        return !name.StartsWith("unins", StringComparison.OrdinalIgnoreCase) &&
+            !Regex.IsMatch(name, @"(?:^|[-_. ])(?:setup|install|installer|update|updater)(?:$|[-_. 0-9])|(?:helper|crashpad_handler|crashreporter|service|elevate)$", RegexOptions.IgnoreCase);
+    }
+
+    // A selected directory can contain standalone tools as well as one folder per app.
+    internal static List<InstalledApp> ScanPortable(IEnumerable<string> roots)
+    {
+        var apps = new List<InstalledApp>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        void Add(string? exe)
         {
-            if (!Directory.Exists(root)) return res;
-            foreach (var dir in Directory.EnumerateDirectories(root))
+            if (exe == null || !seen.Add(exe)) return;
+            try
             {
-                var exe = PickMainExe(dir);
-                if (exe == null) continue;
-                var fvi = FileVersionInfo.GetVersionInfo(exe);
-                var name = !string.IsNullOrWhiteSpace(fvi.ProductName) ? fvi.ProductName!.Trim() : Path.GetFileName(dir);
-                var ver = (fvi.ProductVersion ?? fvi.FileVersion ?? "").Split(' ', '+')[0].Trim();
-                res.Add(new InstalledApp
+                var info = FileVersionInfo.GetVersionInfo(exe);
+                var version = string.IsNullOrWhiteSpace(info.ProductVersion) ? info.FileVersion : info.ProductVersion;
+                apps.Add(new InstalledApp
                 {
-                    Name = name,
-                    Version = ver,
-                    Publisher = fvi.CompanyName?.Trim() ?? "",
+                    Name = string.IsNullOrWhiteSpace(info.ProductName) ? Path.GetFileNameWithoutExtension(exe) : info.ProductName.Trim(),
+                    Version = (version ?? "").Trim().Split(' ', '+')[0],
+                    Publisher = info.CompanyName?.Trim() ?? "",
                     Scope = InstallScope.Portable,
-                    InstallLocation = dir,
+                    InstallLocation = Path.GetDirectoryName(exe),
                     IconPath = exe,
                 });
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or BadImageFormatException) { }
         }
-        catch { }
-        return res;
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(root, "*.exe", options))
+                    if (IsPortableCandidate(file))
+                        Add(file);
+                foreach (var dir in Directory.EnumerateDirectories(root, "*", options))
+                    Add(PickMainExe(dir, true) ?? PickMainExe(Path.Combine(dir, "bin"), true));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return apps;
     }
 
-    /// <summary>"Microsoft.BingWeather" → "Bing Weather", "Microsoft.MicrosoftStickyNotes" → "Microsoft Sticky Notes".</summary>
     // Query bundles registered for the current user if PowerShell omitted the parent.
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int FindPackagesByPackageFamily(string family, uint filters, ref uint count,
@@ -267,12 +284,12 @@ public static class Scanner
         catch { return (null, null); }
     }
 
-    public static string? PickMainExe(string dir)
+    public static string? PickMainExe(string dir, bool portable = false)
     {
         try
         {
             var exes = Directory.GetFiles(dir, "*.exe", SearchOption.TopDirectoryOnly)
-                .Where(f => !SkipExe.Any(s => Path.GetFileName(f).Contains(s, StringComparison.OrdinalIgnoreCase)))
+                .Where(f => portable ? IsPortableCandidate(f) : !SkipExe.Any(s => Path.GetFileName(f).Contains(s, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             if (exes.Count == 0) return null;
             var folder = Path.GetFileName(dir);

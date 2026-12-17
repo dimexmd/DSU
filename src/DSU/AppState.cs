@@ -719,6 +719,40 @@ public sealed class AppState
 
     // ---- quick rescan when the window opens -------------------------------------------------
 
+    int _folderRevision;
+    bool _portablePending;
+
+    public async Task RefreshPortableAsync()
+    {
+        int revision = ++_folderRevision;
+        _portablePending = Checking || JobRunning;
+        if (_portablePending) return;
+        var folders = Settings.PortableFolders.ToArray();
+        var portable = await Task.Run(() => Scanner.ScanPortable(folders));
+        if (revision != _folderRevision) return;
+        if (Checking || JobRunning) { _portablePending = true; return; }
+
+        var keys = portable.Select(a => a.Key).ToHashSet();
+        var removed = Apps.Where(a => a.Scope == InstallScope.Portable && !keys.Contains(a.Key))
+            .Select(a => a.Key).ToHashSet();
+        var icons = new Dictionary<string, Bitmap>(IconsByKey);
+        foreach (var key in removed) icons.Remove(key);
+        await Task.Run(() =>
+        {
+            foreach (var app in portable)
+                if (!icons.ContainsKey(app.Key) && Icons.Load(app) is { } icon) icons[app.Key] = icon;
+        });
+        if (revision != _folderRevision) return;
+        if (Checking || JobRunning) { _portablePending = true; return; }
+        Items.RemoveAll(i => i.Mapped && i.IconKey != null && removed.Contains(i.IconKey));
+        Apps = Apps.Where(a => a.Scope != InstallScope.Portable).Concat(portable)
+            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        IconsByKey = icons;
+        IconsVersion++;
+        SaveCache();
+        Raise();
+    }
+
     DateTime _lastQuick = DateTime.MinValue;
 
     /// <summary>
@@ -728,10 +762,11 @@ public sealed class AppState
     public async Task<bool> QuickRescanAsync(bool force = false)
     {
         if (Checking || JobRunning || (!force && DateTime.Now - _lastQuick < TimeSpan.FromMinutes(1))) return false;
+        var revision = _folderRevision;
         _lastQuick = DateTime.Now;
         var folders = Settings.PortableFolders.ToList();
         var fresh = await Task.Run(() => Scanner.Scan(folders));
-        if (Checking || JobRunning) return false;
+        if (revision != _folderRevision || Checking || JobRunning) return false;
         if (Settings.SourceNvidia) Gpu = Nvidia.Detect();
 
         var oldByKey = Apps.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.First());
@@ -757,6 +792,7 @@ public sealed class AppState
             foreach (var a in added)
                 if (!icons.ContainsKey(a.Key) && Icons.Load(a) is { } b) icons[a.Key] = b;
         });
+        if (revision != _folderRevision || Checking || JobRunning) return false;
         IconsByKey = icons;
         IconsVersion++;
         Apps = fresh;
@@ -1043,6 +1079,7 @@ public sealed class AppState
         {
             Checking = false;
             LastCheckDuration = DateTime.Now - _checkStarted;
+            if (_portablePending) await RefreshPortableAsync();
             Raise();
         }
     }

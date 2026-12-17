@@ -1226,6 +1226,7 @@ public sealed class MainForm : Form
                 {
                     var (status, color, dim) = StatusOf(pr);
                     var source = pr.SourceText ?? Choco.SourceName(pr.Item?.Source) ?? (pr.Status == RowStatus.Latest ? "winget" : "");
+                    if (pr.App?.Scope == InstallScope.Portable && source.Length == 0) source = Loc.T("scope_Portable");
                     if (pr.Item?.AltSource is { } alt) source += " +" + Choco.SourceName(alt);
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     // up to date: the latest available version is the installed one
@@ -2085,6 +2086,7 @@ public sealed class MainForm : Form
                 s.PortableFolders.Add(dlg.SelectedPath);
                 folders.Items.Add(dlg.SelectedPath);
                 s.Save();
+                _ = _state.RefreshPortableAsync();
             }
         }, first: true));
         fRow.Controls.Add(Btn(Loc.T("btn_remove"), () =>
@@ -2094,6 +2096,7 @@ public sealed class MainForm : Form
                 s.PortableFolders.Remove(f);
                 folders.Items.Remove(f);
                 s.Save();
+                _ = _state.RefreshPortableAsync();
             }
         }));
         port.Add(fRow, 10);

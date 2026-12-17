@@ -39,7 +39,8 @@ public sealed class InstalledApp
     /// <summary>Uninstall command from the registry (empty for Store / portable).</summary>
     public string? UninstallString { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public string Key => Name + "|" + Version;
+    public string Key => Scope == InstallScope.Portable
+        ? $"portable|{IconPath}|{Version}" : Name + "|" + Version;
     /// <summary>True when winget knows this program (has a winget/msstore source).</summary>
     public bool Recognized { get; set; }
     /// <summary>Id of the Chocolatey package this program was installed with (null = not through Chocolatey).</summary>
