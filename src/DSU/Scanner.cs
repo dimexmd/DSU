@@ -14,6 +14,18 @@ public static class Scanner
 
     public static List<InstalledApp> Scan(IEnumerable<string> portableFolders)
     {
+        var list = RegistryApps();
+        var seen = list.Select(a => a.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var a in ScanStore())
+            if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
+
+        return MergeDuplicates(list).Concat(ScanPortable(portableFolders))
+            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    internal static List<InstalledApp> RegistryApps()
+    {
         var list = new List<InstalledApp>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -21,12 +33,7 @@ public static class Scanner
         ReadRegistry(RegistryHive.LocalMachine, RegistryView.Registry32, InstallScope.Machine, list, seen);
         ReadRegistry(RegistryHive.CurrentUser, RegistryView.Registry64, InstallScope.User, list, seen);
         ReadRegistry(RegistryHive.CurrentUser, RegistryView.Registry32, InstallScope.User, list, seen);
-
-        foreach (var a in ScanStore())
-            if (seen.Add(a.Name + "|" + a.Version)) list.Add(a);
-
-        return MergeDuplicates(list).Concat(ScanPortable(portableFolders))
-            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return list;
     }
 
     /// <summary>

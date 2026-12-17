@@ -91,6 +91,24 @@ public static class Choco
         return id;
     }
 
+    // A package receipt alone cannot confirm an update to a manually installed copy.
+    internal static bool Confirmed(UpdateItem item, InstalledApp? original)
+    {
+        try
+        {
+            if (original?.Scope == InstallScope.Portable) return false;
+            if (item.Mapped && original != null)
+                return Scanner.RegistryApps().Any(a => a.Scope == original.Scope &&
+                    Scanner.SameApp(a.Name, original.Name) &&
+                    (string.IsNullOrWhiteSpace(original.InstallLocation) ||
+                     string.Equals(a.InstallLocation, original.InstallLocation, StringComparison.OrdinalIgnoreCase)) &&
+                    Classifier.CompareVersions(a.Version, original.Version) > 0);
+            return Installed().Any(p => string.Equals(p.Id, item.Id, StringComparison.OrdinalIgnoreCase) &&
+                p.Version.Length > 0 && (item.Available.Length == 0 || Classifier.CompareVersions(p.Version, item.Available) >= 0));
+        }
+        catch { return false; }
+    }
+
     /// <summary>Packages in Chocolatey's lib folder (id, version, title from each .nuspec).</summary>
     public static List<ChocoPackage> Installed()
     {
@@ -191,7 +209,10 @@ public static class Choco
     public static (Winget.Outcome outcome, string what, string arg) Explain(int code, string output)
     {
         if (code == Winget.TimeoutCode) return (Winget.Outcome.Failed, "x_timeout", "");
-        if (code is 0 or 2) return (Winget.Outcome.Ok, "x_choco_ok", ""); // 2 = "nothing to do" with enhanced exit codes
+        if (code == 2 || (code == 0 && Regex.IsMatch(output,
+            @"(?im)^\s*Chocolatey (?:installed|upgraded) 0/\d+ packages?\b")))
+            return (Winget.Outcome.Failed, "x_choco_unchanged", "");
+        if (code == 0) return (Winget.Outcome.Ok, "x_choco_ok", "");
         return code switch
         {
             1618 => (Winget.Outcome.Busy, "x_busy_retry", ""),

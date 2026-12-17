@@ -1408,6 +1408,8 @@ public sealed class MainForm : Form
         return r.Status switch
         {
             RowStatus.Latest => ("✓ " + Loc.T("rs_latest"), Green, false),
+            RowStatus.WebUpdate when r.App?.Scope == InstallScope.Portable && r.SourceText == Chocolatey.WebSource =>
+                ("↑ " + Loc.T("rs_portable_manual"), Red, false),
             RowStatus.WebUpdate when r.StorePage => ("↑ " + Loc.T("store_new"), Red, false),
             RowStatus.WebUpdate => ("↑ " + Loc.T(r.Major ? "rs_web_major" : "rs_web"), Red, false),
             RowStatus.Unknown => (Loc.T("rs_unknown"), Accent, false),

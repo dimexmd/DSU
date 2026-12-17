@@ -527,7 +527,7 @@ public sealed class AppState
     /// <summary>Chocolatey package that can replace a program found only in the web catalog (null = none / not here).</summary>
     public string? ChocoInstallId(ProgramRow r)
     {
-        if (r.Status != RowStatus.WebUpdate || r.SourceText != Chocolatey.WebSource || r.App == null) return null;
+        if (r.Status != RowStatus.WebUpdate || r.SourceText != Chocolatey.WebSource || r.App?.Scope is not (InstallScope.User or InstallScope.Machine)) return null;
         if (!Settings.SourceChoco || Choco.FindExe() == null) return null;
         if (!Web.TryGetValue(r.App.Name, out var w) || w.Id.Length == 0) return null;
         // a portable / command-line package would only unpack a second copy, not update this program
@@ -537,7 +537,7 @@ public sealed class AppState
 
     /// <summary>"choco install" over the program installed by hand; from then on Chocolatey updates it.</summary>
     public Task InstallViaChocoAsync(ProgramRow r, string id, Func<List<string>, bool?> askClose) =>
-        StartUpdatesAsync(new List<UpdateItem>
+        !Cmp.Equals(id, ChocoInstallId(r)) ? Task.CompletedTask : StartUpdatesAsync(new List<UpdateItem>
         {
             new()
             {
@@ -575,7 +575,7 @@ public sealed class AppState
 
     /// <summary>Catalog says "newer version" for a program winget didn't recognize: does winget know it by name?</summary>
     bool NewerOnWeb(InstalledApp a) =>
-        (IsPlainUnknown(a) || IsUncheckedSelf(a)) && Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0 &&
+        a.Scope != InstallScope.Portable && (IsPlainUnknown(a) || IsUncheckedSelf(a)) && Web.TryGetValue(a.Name, out var w) && w.Version.Length > 0 &&
         Classifier.CompareVersions(w.Version, a.Version) > 0;
 
     // ---- NVIDIA driver --------------------------------------------------------------------------
@@ -959,7 +959,7 @@ public sealed class AppState
             {
                 foreach (var it in items)
                     if (it.Source != WinUpdate.Src)
-                        it.IconKey ??= apps.FirstOrDefault(a => (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
+                        it.IconKey ??= apps.FirstOrDefault(a => a.Scope != InstallScope.Portable && (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
                 MergeChoco(items, await ChocoItemsAsync(apps, prev, ct), apps);
             }
             else foreach (var a in apps) a.ChocoId = null;
@@ -1049,7 +1049,7 @@ public sealed class AppState
                 return d;
             });
             foreach (var it in items)
-                it.IconKey ??= apps.FirstOrDefault(a => (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
+                it.IconKey ??= apps.FirstOrDefault(a => a.Scope != InstallScope.Portable && (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
             // Old bitmaps are not disposed here: the window may still be showing one (progress panel).
             IconsByKey = icons;
             IconsVersion++;
@@ -1263,6 +1263,12 @@ public sealed class AppState
 
     void Finish(UpdateItem it, UpdState state, string what, string arg, string detail = "")
     {
+        if (state == UpdState.Done && it.Source == Choco.Src && what != "x_reboot" &&
+            !Choco.Confirmed(it, Apps.FirstOrDefault(a => a.Key == it.IconKey)))
+        {
+            state = UpdState.Failed;
+            what = "x_choco_unverified";
+        }
         it.State = state;
         it.Note = what.Length > 0 ? Loc.F(what, arg) : "";
         _jobDone++;
