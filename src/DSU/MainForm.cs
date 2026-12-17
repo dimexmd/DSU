@@ -1347,6 +1347,8 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
+            RowStatus.Store when StoreCatalog.IsRealtek(r.App?.PackageFamilyName) && r.App?.CatalogVersion != null
+                => (Loc.T("store_verify"), Gray, false),
             RowStatus.Store when r.App?.StoreResult != StoreCheck.NoUpdate && r.App?.CatalogDiagnostic is { } diag =>
                 diag switch
                 {
@@ -2189,6 +2191,10 @@ public sealed class MainForm : Form
             Font = bold ? new Font("Segoe UI Semibold", 9.75f) : Font,
         };
         p.Controls.Add(Para(Loc.T("about_what")));
+        p.Controls.Add(Para(Loc.T("about_shortcuts"), bold: true, top: 18));
+        foreach (var (keys, action) in new[] { ("F5", "check"), ("Ctrl + F", "find"), ("Ctrl + U", "update"),
+            ("Enter", "open"), ("Delete", "ignore"), ("Esc", "clear") })
+            p.Controls.Add(Para(keys + "   —   " + Loc.T("shortcut_" + action)));
         p.Controls.Add(Para(Loc.T("about_author_h"), bold: true, top: 18));
         p.Controls.Add(Para(Loc.T("about_author")));
         p.Controls.Add(Para(Loc.T("about_ai_h"), bold: true, top: 14));

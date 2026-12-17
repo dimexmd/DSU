@@ -225,8 +225,12 @@ public sealed class AppState
                     {
                         SaveCache();
                         Raise();
-                        return version == (package.BundleVersion ?? package.Version)
-                            ? (Loc.T("store_none"), false) : (Loc.F("one_update", name, version), true);
+                        var comparison = Classifier.CompareVersions(version, package.BundleVersion ?? package.Version);
+                        if (comparison < 0) return (Loc.T("store_older"), false);
+                        if (comparison == 0) return (Loc.T("store_none"), false);
+                        if (StoreCatalog.IsRealtek(package.PackageFamilyName))
+                            return (Loc.F("store_driver_note", version), false);
+                        return (Loc.F("one_update", name, version), true);
                     }
                 }
                 List<WingetEntry> list;
@@ -380,13 +384,20 @@ public sealed class AppState
             if (a.Scope == InstallScope.Store && !IsAppIgnored(a))
             {
                 var available = Settings.SourceMsStore ? a.CatalogVersion : null;
-                var status = available == null ? RowStatus.Store :
-                    available == (a.BundleVersion ?? a.Version) ? RowStatus.Latest : RowStatus.WebUpdate;
+                var comparison = available == null ? 0 : Classifier.CompareVersions(available, a.BundleVersion ?? a.Version);
+                // Realtek publishes parallel hardware-specific releases. Only a direct offer can confirm eligibility.
+                bool manual = comparison > 0 && StoreCatalog.IsRealtek(a.PackageFamilyName);
+                var status = available == null || manual ? RowStatus.Store :
+                    comparison <= 0 ? RowStatus.Latest : RowStatus.WebUpdate;
+                var note = manual ? Loc.F("store_driver_note", available!) :
+                    comparison < 0 ? Loc.F("store_older_note", available!) : null;
+                if (available != null && a.BundleVersion != null)
+                    note = (note == null ? "" : note + " ") + Loc.F("store_bundle", a.Version);
                 rows.Add(new ProgramRow
                 {
                     Name = a.Name, App = a, Status = status, SourceText = "Microsoft Store",
-                    WebVersion = available,
-                    Note = available != null && a.BundleVersion != null ? Loc.F("store_bundle", a.Version) : null
+                    WebVersion = manual ? null : comparison < 0 ? (a.BundleVersion ?? a.Version) : available,
+                    Note = note
                 });
                 continue;
             }

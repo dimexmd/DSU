@@ -59,7 +59,7 @@ internal static class StoreCatalog
             using var product = JsonDocument.Parse(await Client.GetByteArrayAsync($"{id}?{options}", ct));
             stage = "parse";
             var latest = SelectVersion(product.RootElement, family, app.BundleVersion != null,
-                app.PackageArchitecture, Environment.OSVersion.Version);
+                app.PackageArchitecture, Environment.OSVersion.Version, installed.Major);
             if (latest == null)
             {
                 var bundle = app.BundleVersion == null
@@ -67,7 +67,7 @@ internal static class StoreCatalog
                 app.CatalogDiagnostic = bundle == null ? "no-compatible-package" : $"missing-bundle:{bundle}";
             }
             else app.CatalogDiagnostic = latest < installed ? $"older:{latest}" : "ok";
-            return latest != null && latest >= installed ? latest.ToString() : null;
+            return latest?.ToString();
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
             or KeyNotFoundException or InvalidOperationException or ArgumentException)
@@ -82,7 +82,10 @@ internal static class StoreCatalog
         }
     }
 
-    internal static Version? SelectVersion(JsonElement root, string family, bool bundle, string? arch, Version os)
+    internal static bool IsRealtek(string? family) =>
+        string.Equals(family, "RealtekSemiconductorCorp.RealtekAudioControl_dt26b99r8h8gj", StringComparison.OrdinalIgnoreCase);
+
+    internal static Version? SelectVersion(JsonElement root, string family, bool bundle, string? arch, Version os, int? installedMajor = null)
     {
         if (string.IsNullOrEmpty(arch)) return null;
         long windows = ((long)os.Major << 48) | ((long)os.Minor << 32) | ((long)os.Build << 16) | (long)Math.Max(0, os.Revision);
@@ -101,6 +104,7 @@ internal static class StoreCatalog
                     !p.TryGetProperty("PackageFullName", out var full) || full.GetString()?.Split('_') is not { Length: 5 } parts ||
                     (bundle ? parts[3] != "~" : parts[3] != "") ||
                     !Version.TryParse(parts[1], out var v) || v.Revision < 0 ||
+                    (installedMajor.HasValue && IsRealtek(family) && v.Major != installedMajor.Value) ||
                     !p.TryGetProperty("Architectures", out var architectures) ||
                     !architectures.EnumerateArray().Any(a => arch.Equals(a.GetString(), StringComparison.OrdinalIgnoreCase)) ||
                     !p.TryGetProperty("PlatformDependencies", out var platforms) ||
