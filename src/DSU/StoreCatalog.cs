@@ -87,6 +87,7 @@ internal static class StoreCatalog
         if (string.IsNullOrEmpty(arch)) return null;
         long windows = ((long)os.Major << 48) | ((long)os.Minor << 32) | ((long)os.Build << 16) | (long)Math.Max(0, os.Revision);
         Version? best = null;
+        long bestRank = -1;
         foreach (var entry in root.GetProperty("Product").GetProperty("DisplaySkuAvailabilities").EnumerateArray())
         {
             var sku = entry.GetProperty("Sku");
@@ -106,7 +107,16 @@ internal static class StoreCatalog
                     !platforms.EnumerateArray().Any(d =>
                         d.GetProperty("PlatformName").GetString() is "Windows.Desktop" or "Windows.Universal" &&
                         d.GetProperty("MinVersion").TryGetInt64(out var min) && min <= windows)) continue;
-                if (best == null || v > best) best = v;
+                // Publishers can switch from year-based versions to smaller numbers.
+                // Prefer Store rank among compatible packages, then version for ties.
+                long rank = p.TryGetProperty("PackageRank", out var field) &&
+                    long.TryParse(field.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+                    ? value : 0;
+                if (rank > bestRank || (rank == bestRank && v > best))
+                {
+                    bestRank = rank;
+                    best = v;
+                }
             }
         }
         return best;
