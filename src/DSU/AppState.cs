@@ -721,7 +721,10 @@ public sealed class AppState
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
             a.ChocoId = o?.ChocoId;
             if (a.PackageFamilyName == o?.PackageFamilyName && a.BundleVersion == o?.BundleVersion)
+            {
                 a.CatalogVersion = o?.CatalogVersion;
+                a.CatalogDiagnostic = o?.CatalogDiagnostic;
+            }
             a.StoreResult = o?.StoreResult ?? StoreCheck.Pending;
         }
 

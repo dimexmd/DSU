@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -48,6 +49,9 @@ public static class Scanner
                 Version = best.Version,
                 Publisher = best.Publisher.Length > 0 ? best.Publisher : g.Select(a => a.Publisher).FirstOrDefault(p => p.Length > 0) ?? "",
                 Scope = best.Scope,
+                PackageFamilyName = best.PackageFamilyName,
+                PackageArchitecture = best.PackageArchitecture,
+                BundleVersion = best.BundleVersion,
                 InstallLocation = !string.IsNullOrEmpty(best.InstallLocation) ? best.InstallLocation
                     : g.Select(a => a.InstallLocation).FirstOrDefault(l => !string.IsNullOrEmpty(l)),
                 IconPath = !string.IsNullOrEmpty(best.IconPath) ? best.IconPath
@@ -105,7 +109,7 @@ public static class Scanner
         try
         {
             var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -Command \"$bundles = @{}; Get-AppxPackage -PackageTypeFilter Bundle -ErrorAction SilentlyContinue | ForEach-Object { $bundles[$_.PackageFamilyName] = [string]$_.Version }; Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation,PackageFamilyName,@{n='Arch';e={[string]$_.Architecture}},@{n='Bundle';e={$bundles[$_.PackageFamilyName]}} | ConvertTo-Json -Compress\"")
+                "-NoProfile -NonInteractive -Command \"$bundles = @{}; Get-AppxPackage -PackageTypeFilter Bundle -ErrorAction SilentlyContinue | ForEach-Object { $bundles[$_.PackageFamilyName] = [string]$_.Version }; Get-AppxPackage | Where-Object { $_.SignatureKind -eq 'Store' -and -not $_.IsFramework } | Select-Object Name,Version,InstallLocation,PackageFamilyName,PackageFullName,@{n='Arch';e={[string]$_.Architecture}},@{n='Bundle';e={$bundles[$_.PackageFamilyName]}} | ConvertTo-Json -Compress\"")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -127,14 +131,23 @@ public static class Scanner
                 if (string.IsNullOrEmpty(name)) continue;
                 var loc = e.TryGetProperty("InstallLocation", out var l) ? l.GetString() : null;
                 var (display, logo) = ReadAppxManifest(loc);
+                var family = e.TryGetProperty("PackageFamilyName", out var f) ? f.GetString() : null;
+                var parts = e.TryGetProperty("PackageFullName", out var full) ? full.GetString()?.Split('_') : null;
+                var arch = e.TryGetProperty("Arch", out var cpu) ? cpu.GetString() : null;
+                if (parts is { Length: 5 })
+                {
+                    family ??= parts[0] + "_" + parts[4];
+                    arch = parts[2];
+                }
+                var bundle = e.TryGetProperty("Bundle", out var b) ? b.GetString() : null;
                 res.Add(new InstalledApp
                 {
                     Name = display ?? PrettyStoreName(name),
                     Version = e.TryGetProperty("Version", out var v) ? v.GetString() ?? "" : "",
                     Scope = InstallScope.Store,
-                    PackageArchitecture = e.TryGetProperty("Arch", out var arch) ? arch.GetString() : null,
-                    BundleVersion = e.TryGetProperty("Bundle", out var bundle) ? bundle.GetString() : null,
-                    PackageFamilyName = e.TryGetProperty("PackageFamilyName", out var family) ? family.GetString() : null,
+                    PackageArchitecture = arch,
+                    BundleVersion = Version.TryParse(bundle, out _) ? bundle : RegisteredBundle(family),
+                    PackageFamilyName = family,
                     InstallLocation = loc,
                     IconPath = logo,
                 });
@@ -176,6 +189,32 @@ public static class Scanner
     }
 
     /// <summary>"Microsoft.BingWeather" → "Bing Weather", "Microsoft.MicrosoftStickyNotes" → "Microsoft Sticky Notes".</summary>
+    // Query bundles registered for the current user if PowerShell omitted the parent.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int FindPackagesByPackageFamily(string family, uint filters, ref uint count,
+        IntPtr names, ref uint length, IntPtr buffer, IntPtr properties);
+
+    static string? RegisteredBundle(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family)) return null;
+        const uint Bundle = 0x80;
+        const int InsufficientBuffer = 122;
+        uint count = 0, length = 0;
+        if (FindPackagesByPackageFamily(family, Bundle, ref count, IntPtr.Zero,
+            ref length, IntPtr.Zero, IntPtr.Zero) != InsufficientBuffer ||
+            count != 1 || length is 0 or > 1024) return null;
+        var memory = Marshal.AllocHGlobal(IntPtr.Size + (int)length * sizeof(char));
+        try
+        {
+            if (FindPackagesByPackageFamily(family, Bundle, ref count, memory,
+                ref length, memory + IntPtr.Size, IntPtr.Zero) != 0 || count != 1) return null;
+            var parts = Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory))?.Split('_');
+            return parts is { Length: 5 } && parts[3] == "~" && Version.TryParse(parts[1], out _)
+                ? parts[1] : null;
+        }
+        finally { Marshal.FreeHGlobal(memory); }
+    }
+
     static string PrettyStoreName(string id)
     {
         var s = id.Contains('.') ? id[(id.IndexOf('.') + 1)..] : id;

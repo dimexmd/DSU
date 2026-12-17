@@ -1163,7 +1163,7 @@ public sealed class MainForm : Form
             View.Programs => Loc.F("nav_sub_programs", _state.Apps.Count),
             View.Log => Loc.T("nav_sub_log"),
             View.Settings => Loc.T("nav_sub_settings"),
-            _ => Loc.F("nav_sub_about", $"{SelfUpdate.Current.Major}.{SelfUpdate.Current.Minor}.{SelfUpdate.Current.Build}"),
+            _ => Loc.F("nav_sub_about", SelfUpdate.DisplayVersion),
         };
         int n = count ?? 0;
         if (b.Title != Loc.T(key) || b.Sub != sub || b.Badge != n)
@@ -1344,6 +1344,17 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
             RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
+            RowStatus.Store when r.App?.StoreResult != StoreCheck.NoUpdate && r.App?.CatalogDiagnostic is { } diag =>
+                diag switch
+                {
+                    "metadata" => (Loc.T("store_metadata"), Orange, false),
+                    "no-unique-product" => (Loc.T("store_unlisted"), Gray, false),
+                    "no-compatible-package" => (Loc.T("store_incompatible"), Gray, false),
+                    _ when diag.StartsWith("missing-bundle:") => (Loc.T("store_no_bundle"), Orange, false),
+                    _ when diag.StartsWith("older:") => (Loc.T("store_older"), Gray, false),
+                    _ when diag.EndsWith(":timeout") => (Loc.T("store_timeout"), Orange, false),
+                    _ => (Loc.T("store_error"), Orange, false)
+                },
             RowStatus.Store => r.App?.StoreResult switch
             {
                 StoreCheck.NoUpdate => ("✓ " + Loc.T("store_none"), Green, false),

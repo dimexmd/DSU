@@ -20,36 +20,66 @@ internal static class StoreCatalog
 
     public static async Task ScanAsync(IEnumerable<InstalledApp> apps)
     {
+        var packages = apps.Where(a => a.Scope == InstallScope.Store).ToArray();
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         try
         {
-            await Parallel.ForEachAsync(apps.Where(a => a.Scope == InstallScope.Store),
+            await Parallel.ForEachAsync(packages,
                 new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = budget.Token },
-                async (app, ct) => await CheckAsync(app, ct));
+                async (app, ct) => { app.CatalogVersion = await CheckAsync(app, ct); });
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested) { }
+        foreach (var app in packages) app.CatalogDiagnostic ??= "scan:timeout";
+        try
+        {
+            var lines = packages.Select(a => $"{a.PackageFamilyName} app={a.Version} bundle={a.BundleVersion ?? "-"} arch={a.PackageArchitecture} catalog={a.CatalogVersion ?? "-"} result={a.CatalogDiagnostic ?? "budget"}");
+            var header = $"{DateTimeOffset.Now:O} DSU={SelfUpdate.DisplayVersion} Windows={Environment.OSVersion.Version} market={RegionInfo.CurrentRegion.TwoLetterISORegionName}";
+            await File.WriteAllLinesAsync(Path.Combine(Settings.DataDir, "store-catalog.txt"), lines.Prepend(header));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public static async Task<string?> CheckAsync(InstalledApp app, CancellationToken ct = default)
     {
+        app.CatalogDiagnostic = "metadata";
         if (app.PackageFamilyName is not { Length: > 0 } family ||
             !Version.TryParse(app.BundleVersion ?? app.Version, out var installed)) return null;
+        var stage = "lookup";
         try
         {
             var market = RegionInfo.CurrentRegion.TwoLetterISORegionName;
             var options = $"market={Uri.EscapeDataString(market)}&languages=en-US";
             using var lookup = JsonDocument.Parse(await Client.GetByteArrayAsync(
                 $"lookup?alternateId=PackageFamilyName&Value={Uri.EscapeDataString(family)}&{options}", ct));
+            app.CatalogDiagnostic = "no-unique-product";
             var ids = lookup.RootElement.GetProperty("BigIds");
             if (ids.GetArrayLength() != 1 || ids[0].GetString() is not { } id ||
                 !Regex.IsMatch(id, "^[a-zA-Z0-9]{12,14}$")) return null;
+            stage = "product";
             using var product = JsonDocument.Parse(await Client.GetByteArrayAsync($"{id}?{options}", ct));
+            stage = "parse";
             var latest = SelectVersion(product.RootElement, family, app.BundleVersion != null,
                 app.PackageArchitecture, Environment.OSVersion.Version);
+            if (latest == null)
+            {
+                var bundle = app.BundleVersion == null
+                    ? SelectVersion(product.RootElement, family, true, app.PackageArchitecture, Environment.OSVersion.Version) : null;
+                app.CatalogDiagnostic = bundle == null ? "no-compatible-package" : $"missing-bundle:{bundle}";
+            }
+            else app.CatalogDiagnostic = latest < installed ? $"older:{latest}" : "ok";
             return latest != null && latest >= installed ? latest.ToString() : null;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
-            or KeyNotFoundException or InvalidOperationException or ArgumentException) { return null; }
+            or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            app.CatalogDiagnostic = stage + ":" + (ex switch
+            {
+                HttpRequestException h => h.StatusCode?.ToString() ?? h.HttpRequestError.ToString(),
+                OperationCanceledException => "timeout",
+                _ => ex.GetType().Name
+            });
+            return null;
+        }
     }
 
     internal static Version? SelectVersion(JsonElement root, string family, bool bundle, string? arch, Version os)

@@ -12,6 +12,7 @@ public sealed class InstalledApp
     public StoreCheck StoreResult { get; set; }
     public string? PackageArchitecture { get; init; }
     public string? BundleVersion { get; init; }
+    public string? CatalogDiagnostic { get; set; }
     public string? CatalogVersion { get; set; }
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }

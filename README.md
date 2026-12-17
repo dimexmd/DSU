@@ -20,6 +20,7 @@ Portable Windows app that finds installed programs and keeps them up to date.
 | `DSU-full.exe` | larger; runs on any Windows 10/11 without .NET |
 
 Settings are kept in `DSU-data` next to the exe (or `%LOCALAPPDATA%\DSU` if that folder is read-only).
+After a Store scan, `store-catalog.txt` in the data folder lists package identifiers, versions and diagnostic results for the most recent check. Review it before sharing.
 
 ## Build
 
