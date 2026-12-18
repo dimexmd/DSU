@@ -299,6 +299,7 @@ public static class Theme
                 g.DrawArc(pen, 4, 4, 16, 16, 20, 135);
                 L(4.4f, 19.2f, 4.4f, 14.7f, 8.8f, 14.7f);
                 break;
+            case "retired": g.DrawEllipse(pen, 3, 3, 18, 18); Letter("!"); break;
             case "question": g.DrawEllipse(pen, 3, 3, 18, 18); Letter("?"); break;
             case "info": g.DrawEllipse(pen, 3, 3, 18, 18); Letter("i"); break;
             case "eyeoff":

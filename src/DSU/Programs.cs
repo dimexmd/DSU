@@ -21,7 +21,15 @@ public enum RowStatus
 /// <summary>One line of the "Программы" list: an installed program and/or its update.</summary>
 public sealed class ProgramRow
 {
-    public string Name { get; init; } = "";
+    readonly string _name = "";
+    public string Name
+    {
+        get => App?.Scope == InstallScope.Store &&
+            string.Equals(App.PackageFamilyName, "microsoft.windowscommunicationsapps_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase)
+            ? Loc.T("mail_calendar") : _name;
+        init => _name = value;
+    }
+    public bool Unsupported => Status is RowStatus.Retired or RowStatus.Abandoned;
     public InstalledApp? App { get; init; }
     public UpdateItem? Item { get; init; }
     public RowStatus Status { get; internal set; }

@@ -5,7 +5,7 @@ namespace DSU;
 public sealed class MainForm : Form
 {
     enum View { Programs, Log, Settings, About }
-    enum Filter { All, Updates, Latest, Unknown, Ignored }
+    enum Filter { All, Updates, Latest, Unknown, Ignored, Retired }
 
     static Color Bg => Theme.P.Bg;
     static Color NavBg => Theme.P.Nav;
@@ -587,12 +587,12 @@ public sealed class MainForm : Form
         header.Controls.Add(_title);
         header.Controls.Add(_sub);
 
-        // four cards = the list filter (they replace the tabs); click the active one again for all programs
+        // Summary cards filter the program list.
         _toolbar.Dock = DockStyle.Top;
         _toolbar.Height = 78;
         _search.TextChanged += (_, _) => RefreshAll();   // card counts follow the search too
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
-        for (int i = 0; i < 5; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = Enum.GetValues<Filter>().Length, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
+        for (int i = 0; i < grid.ColumnCount; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / grid.ColumnCount));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         var pal = Theme.P;
         bool dk = Theme.IsDark;
@@ -604,6 +604,7 @@ public sealed class MainForm : Form
             (Filter.Updates, "down", C(dk ? "#ff8a7a" : "#c42b1c"), C(dk ? "#4a2026" : "#fde3df"), C(dk ? "#2a1b24" : "#fff4f2"), C(dk ? "#5a2a31" : "#f3b9b0")),
             (Filter.Latest, "check", C(dk ? "#4cc38a" : "#0d7a3e"), C(dk ? "#173a2a" : "#d7f1e1"), C(dk ? "#14261f" : "#f1faf4"), C(dk ? "#1f4a35" : "#a9dcbd")),
             (Filter.Unknown, "question", C(dk ? "#5aa0ff" : "#0f62c9"), C(dk ? "#16325c" : "#dbe8fc"), C(dk ? "#132540" : "#f2f7ff"), C(dk ? "#1f4073" : "#b3cdf3")),
+            (Filter.Retired, "retired", C(dk ? "#ffb566" : "#ad4b00"), C(dk ? "#50331d" : "#ffe6c7"), C(dk ? "#302319" : "#fff8ed"), C(dk ? "#855322" : "#f5bd80")),
             (Filter.Ignored, "eyeoff", C(dk ? "#8b96a8" : "#6b6f78"), C(dk ? "#232e40" : "#e9eaed"), C(dk ? "#161f2e" : "#f7f7f8"), C(dk ? "#2a3549" : "#d3d5da")),
         };
         for (int i = 0; i < defs.Length; i++)
@@ -935,7 +936,7 @@ public sealed class MainForm : Form
         if (IsDisposed) return;
         _rows = _state.BuildRows();
         int upd = _rows.Count(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate);
-        int unk = _rows.Count(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned);
+        int unk = _rows.Count(r => r.Status == RowStatus.Unknown);
         int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
@@ -959,7 +960,8 @@ public sealed class MainForm : Form
         Card(Filter.All, _rows.Count - ign, r => r.Status != RowStatus.Ignored, "card_all");
         Card(Filter.Updates, upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate, "card_updates");
         Card(Filter.Latest, latest, r => r.Status == RowStatus.Latest, "card_latest");
-        Card(Filter.Unknown, unk, r => r.Status is RowStatus.Unknown or RowStatus.Abandoned, "card_unknown");
+        Card(Filter.Unknown, unk, r => r.Status == RowStatus.Unknown, "card_unknown");
+        Card(Filter.Retired, _rows.Count(r => r.Unsupported), r => r.Unsupported, "card_retired");
         Card(Filter.Ignored, ign, r => r.Status == RowStatus.Ignored, "card_ignored");
 
         int catalogOnly = _rows.Count(r => r.StorePage && r.Status == RowStatus.WebUpdate);
@@ -975,6 +977,7 @@ public sealed class MainForm : Form
         _sub.Text = _view switch
         {
             View.Programs when _filter == Filter.Unknown => Loc.T("sub_unknown"),
+            View.Programs when _filter == Filter.Retired => Loc.T("sub_retired"),
             View.Programs when _filter == Filter.Ignored => Loc.T("sub_ignored"),
             View.Log => Loc.T("sub_log"),
             View.Settings or View.About => Loc.F("set_version", SelfUpdate.DisplayVersion),
@@ -1033,7 +1036,8 @@ public sealed class MainForm : Form
         {
             Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
             Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
-            Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
+            Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
+            Filter.Retired => _rows.Where(r => r.Unsupported),
             Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
             _ => _rows.Where(r => r.Status != RowStatus.Ignored),
         };
@@ -1284,7 +1288,8 @@ public sealed class MainForm : Form
                 {
                     Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
                     Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
-                    Filter.Unknown => _rows.Where(r => r.Status is RowStatus.Unknown or RowStatus.Abandoned),
+                    Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
+                    Filter.Retired => _rows.Where(r => r.Unsupported),
                     Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
                     _ => _rows.Where(r => r.Status != RowStatus.Ignored),
                 };
@@ -2437,20 +2442,28 @@ public sealed class StatCard : Control
             using var pen = new Pen(Active ? p.Accent : CardEdge.IsEmpty ? p.Border : CardEdge, Active ? 2f * k : 1f);
             g.DrawPath(pen, path);
         }
-        int d = (int)(40 * k);
-        var c = new Rectangle((int)(14 * k), (Height - d) / 2, d, d);
-        using (var b = new SolidBrush(IconBack)) g.FillEllipse(b, c);
-        int gs = (int)(20 * k);
-        Theme.Glyph(g, Glyph, new Rectangle(c.X + (d - gs) / 2, c.Y + (d - gs) / 2, gs, gs), IconColor, 2.2f);
-
-        int tx = c.Right + (int)(12 * k);
+        bool compact = Width < 225 * k;
+        int tx = (int)(5 * k);
+        if (!compact)
+        {
+            int d = (int)(40 * k);
+            var c = new Rectangle((int)(14 * k), (Height - d) / 2, d, d);
+            using var b = new SolidBrush(IconBack);
+            g.FillEllipse(b, c);
+            int gs = (int)(20 * k);
+            Theme.Glyph(g, Glyph, new Rectangle(c.X + (d - gs) / 2, c.Y + (d - gs) / 2, gs, gs), IconColor, 2.2f);
+            tx = c.Right + (int)(12 * k);
+        }
         using var big = new Font("Segoe UI Semibold", 15f);
-        using var small = new Font("Segoe UI", 9.25f);
+        using var small = new Font("Segoe UI", Width < 150 * k ? 8.25f : 9.25f);
         int hBig = TextRenderer.MeasureText("0", big).Height, hSmall = TextRenderer.MeasureText("A", small).Height;
-        int top = (Height - hBig - hSmall + (int)(2 * k)) / 2;
+        bool wrap = compact && TextRenderer.MeasureText(Caption, small).Width > Width - 2 * tx;
+        int top = Math.Max(0, (Height - hBig - (wrap ? 2 : 1) * hSmall + (int)(2 * k)) / 2);
         var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
         TextRenderer.DrawText(g, Number, big, new Rectangle(tx, top, Width - tx - (int)(8 * k), hBig), IconColor, flags);
-        TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, top + hBig - (int)(2 * k), Width - tx - (int)(8 * k), hSmall), p.Muted, flags);
+        int y = top + hBig - (int)(2 * k);
+        if (wrap) flags |= TextFormatFlags.WordBreak;
+        TextRenderer.DrawText(g, Caption, small, new Rectangle(tx, y, Width - tx - (int)(5 * k), Height - y), p.Muted, flags);
     }
 }
 
