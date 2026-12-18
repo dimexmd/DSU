@@ -31,6 +31,20 @@ public sealed class InstalledApp
     public bool IsWingetSource => Scope == InstallScope.Store &&
         (string.Equals(PackageFamilyName, "Microsoft.Winget.Source_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(PackageFamilyName, "Microsoft.Winget.Fonts.Source_8wekyb3d8bbwe", StringComparison.OrdinalIgnoreCase));
+    // https://learn.microsoft.com/windows/whats-new/deprecated-features
+    // Microsoft.MSPaint is Paint 3D. Current Paint uses Microsoft.Paint.
+    static readonly HashSet<string> RetiredFamilies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.Microsoft3DViewer_8wekyb3d8bbwe",
+        "Microsoft.MSPaint_8wekyb3d8bbwe",
+        "Microsoft.WindowsMaps_8wekyb3d8bbwe",
+        "Microsoft.3DBuilder_8wekyb3d8bbwe",
+    };
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RetiredStoreApp => Scope == InstallScope.Store &&
+        PackageFamilyName != null && RetiredFamilies.Contains(PackageFamilyName);
+
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }
     public string? InstallLocation { get; init; }

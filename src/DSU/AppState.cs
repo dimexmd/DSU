@@ -171,6 +171,7 @@ public sealed class AppState
     {
         var name = r.Name;
         if (Checking || JobRunning) return ("", false);
+        if (r.Item == null && r.App?.RetiredStoreApp == true) return (Loc.T("store_retired"), false);
         if (r.App?.IsWingetSource == true) return (Loc.T("winget_component"), false);
         try
         {
@@ -329,6 +330,17 @@ public sealed class AppState
         foreach (var a in Apps)
         {
             if (!used.Add(a.Key)) continue;
+            // A stale catalog entry is not an offer. Direct package updates were handled above.
+            if (a.RetiredStoreApp)
+            {
+                rows.Add(new ProgramRow
+                {
+                    Name = a.Name, App = a, SourceText = "Microsoft Store",
+                    Status = IsAppIgnored(a) ? RowStatus.Ignored : RowStatus.Store,
+                    Note = Loc.T("store_retired_note")
+                });
+                continue;
+            }
             if (a.IsWingetSource)
             {
                 rows.Add(new ProgramRow

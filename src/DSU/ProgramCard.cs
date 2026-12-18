@@ -89,7 +89,7 @@ public sealed class ProgramCard : Form
     async Task LoadDetails(ProgramRow r)
     {
         string? id = r.Item?.Id;
-        if (r.StorePage || r.App?.IsWingetSource == true)
+        if (r.StorePage || r.App?.IsWingetSource == true || (r.Item == null && r.App?.RetiredStoreApp == true))
         {
             _details.Text = _history + (r.Status == RowStatus.WebUpdate ? Loc.T("store_availability") : "");
             return;

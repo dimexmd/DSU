@@ -234,6 +234,8 @@ public static class Loc
         ["store_new"] = ("Newer in Store catalog", "В каталоге Store есть версия новее", "Versiune mai nouă în catalogul Store"),
         ["store_availability"] = ("Open Store to see if this update is available on this PC. Catalog results are excluded from Update all.", "Откройте Store, чтобы проверить доступность обновления на этом ПК. Обновления, найденные только в каталоге, не входят в «Обновить все».", "Deschideți Store pentru a verifica disponibilitatea pe acest PC. Actualizările găsite doar în catalog nu sunt incluse în „Actualizează tot”."),
         ["store_library"] = ("Open Store updates", "Открыть обновления Microsoft Store", "Deschide actualizările Microsoft Store"),
+        ["store_retired"] = ("No longer supported", "Больше не поддерживается", "Nu mai este acceptată"),
+        ["store_retired_note"] = ("Microsoft removed this app from the Store. Reinstallation may be unavailable.", "Microsoft удалила приложение из Store. Повторная установка может быть недоступна.", "Microsoft a retras aplicația din Store. Este posibil să nu o mai puteți reinstala."),
         ["winget_component"] = ("Package catalog managed by winget", "Служебный каталог пакетов winget", "Catalog de pachete gestionat de winget"),
         ["hdr_store_only"] = ("Check in Store: {0}", "Проверить в Store: {0}", "De verificat în Store: {0}"),
         ["hdr_store_mixed"] = ("Updates: {0} · Check in Store: {1}", "Обновлений: {0} · Проверить в Store: {1}", "Actualizări: {0} · De verificat în Store: {1}"),

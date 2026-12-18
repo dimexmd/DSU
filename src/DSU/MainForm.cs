@@ -1418,6 +1418,7 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdate => ("↑ " + Loc.T("rs_self_new"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
+            RowStatus.Store when r.App?.RetiredStoreApp == true => (Loc.T("store_retired"), Orange, false),
             RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
             RowStatus.Component when r.StorePage && StoreCatalog.IsRealtek(r.App?.PackageFamilyName)
                 => (Loc.T("audio_component"), Gray, true),
@@ -1759,7 +1760,7 @@ public sealed class MainForm : Form
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         if (first.StorePage)
             _menu.Items.Add(Loc.T("store_library"), null, (_, _) => SelfUpdate.OpenUrl("ms-windows-store://downloadsandupdates"));
-        var checkable = rowsSel.Where(r => r.App?.IsWingetSource != true).ToList();
+        var checkable = rowsSel.Where(r => r.App?.IsWingetSource != true && (r.Item != null || r.App?.RetiredStoreApp != true)).ToList();
         if (checkable.Count == 1)
             _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(checkable[0])).Enabled = !busy;
         else if (checkable.Count > 1)

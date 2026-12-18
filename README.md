@@ -8,6 +8,7 @@ Portable Windows app that finds installed programs and keeps them up to date.
 - Checks updates through winget and Chocolatey.
 - Right-click an update and choose “Skip version” to hide only that version. Restore it under Ignored. Portable copies are tracked by executable path.
 - Checks Microsoft Store via the Microsoft Display Catalog and winget. With Store checks enabled, DSU sends package family names and the Windows region to Microsoft. It filters catalog results by architecture and minimum Windows version. For bundles, both version columns show bundle versions and the app card shows the installed app version.
+- Ignores stale catalog entries for 3D Viewer, Paint 3D, Windows Maps and 3D Builder, which Microsoft removed from the Store.
 - Updates offered by winget can be installed individually or with Update all. For catalog-only updates use the Store button. Microsoft Store determines device eligibility and rollout. Missing or incompatible catalog data does not confirm that an app is current.
 - Installs updates one at a time; if another installation is running (code 1618) it waits and retries.
 - Programs that update themselves (Claude, Chrome, Edge…) are marked and left alone.
