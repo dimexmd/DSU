@@ -15,6 +15,7 @@ public enum RowStatus
     Component,     // driver, runtime part, Windows update…
     Abandoned,     // no longer supported — better removed
     Ignored,       // hidden by the user
+    Retired,       // confirmed end of support
 }
 
 /// <summary>One line of the "Программы" list: an installed program and/or its update.</summary>
@@ -71,7 +72,7 @@ public sealed class ProgramRow
         RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate => 0,
         RowStatus.Latest => 1,
         RowStatus.Unknown or RowStatus.Abandoned => 2,
-        RowStatus.SelfUpdating or RowStatus.Game or RowStatus.Store => 3,
+        RowStatus.SelfUpdating or RowStatus.Game or RowStatus.Store or RowStatus.Retired => 3,
         RowStatus.Component => 4,
         _ => 5,
     };

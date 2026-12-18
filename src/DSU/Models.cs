@@ -39,11 +39,22 @@ public sealed class InstalledApp
         "Microsoft.MSPaint_8wekyb3d8bbwe",
         "Microsoft.WindowsMaps_8wekyb3d8bbwe",
         "Microsoft.3DBuilder_8wekyb3d8bbwe",
+        "Microsoft.549981C3F5F10_8wekyb3d8bbwe", // Cortana
+        "Microsoft.Windows.DevHome_8wekyb3d8bbwe",
+        "Microsoft.Office.OneNote_8wekyb3d8bbwe", // Windows 10 UWP app only
+        "microsoft.windowscommunicationsapps_8wekyb3d8bbwe",
     };
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool RetiredStoreApp => Scope == InstallScope.Store &&
         PackageFamilyName != null && RetiredFamilies.Contains(PackageFamilyName);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SupportEnded => RetiredStoreApp ||
+        (Scope is InstallScope.Machine or InstallScope.User &&
+         Version.StartsWith("14.", StringComparison.Ordinal) &&
+         System.Text.RegularExpressions.Regex.IsMatch(Name, @"^Microsoft Office\b.*\b2010\b",
+             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
 
     public string? PackageFamilyName { get; init; }
     public InstallScope Scope { get; init; }

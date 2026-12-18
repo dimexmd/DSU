@@ -1013,7 +1013,7 @@ public sealed class MainForm : Form
     {
         (RowStatus.Update, "rs_update"), (RowStatus.WebUpdate, "rs_web"), (RowStatus.SelfUpdate, "rs_self_new"), (RowStatus.Latest, "rs_latest"),
         (RowStatus.Unknown, "rs_unknown"), (RowStatus.Abandoned, "rs_abandoned"), (RowStatus.SelfUpdating, "rs_self"),
-        (RowStatus.Store, "rs_store"), (RowStatus.Game, "rs_game"), (RowStatus.Component, "rs_component"),
+        (RowStatus.Retired, "store_retired"), (RowStatus.Store, "rs_store"), (RowStatus.Game, "rs_game"), (RowStatus.Component, "rs_component"),
         (RowStatus.Ignored, "rs_ignored"),
     };
 
@@ -1300,7 +1300,7 @@ public sealed class MainForm : Form
                     if (pr.Item != null && _state.Settings.PackageOptions.ContainsKey(pr.Item.Id)) source += " ⚙";
                     // up to date: the latest available version is the installed one
                     var avail = pr.Available.Length == 0 && pr.Status == RowStatus.Latest ? pr.Installed : pr.Available;
-                    if (pr.Status == RowStatus.Store && avail.Length == 0) avail = "—";
+                    if (pr.Status is (RowStatus.Store or RowStatus.Retired) && avail.Length == 0) avail = "—";
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, avail, status, source, "", "", "" })
                     {
                         Tag = pr,
@@ -1418,7 +1418,7 @@ public sealed class MainForm : Form
             RowStatus.SelfUpdate => ("↑ " + Loc.T("rs_self_new"), Orange, false),
             RowStatus.SelfUpdating => (Loc.T("rs_self"), Gray, true),
             RowStatus.Game => (Loc.T("rs_game"), Gray, true),
-            RowStatus.Store when r.App?.RetiredStoreApp == true => (Loc.T("store_retired"), Orange, false),
+            RowStatus.Retired => (Loc.T("store_retired"), Orange, false),
             RowStatus.Store when !_state.Settings.SourceMsStore => (Loc.T("store_disabled"), Gray, true),
             RowStatus.Component when r.StorePage && StoreCatalog.IsRealtek(r.App?.PackageFamilyName)
                 => (Loc.T("audio_component"), Gray, true),
@@ -1724,7 +1724,7 @@ public sealed class MainForm : Form
             var apps = rowsSel.Where(r => r.Item == null && r.App != null).Select(r => r.App!).ToList();
             bool ignored = _state.IsAppIgnored(app);
             _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
-            if (!app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
+            if (!app.SupportEnded && !app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
                 first.SourceText != AppState.NvidiaSource)
             {
                 _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
@@ -1760,7 +1760,7 @@ public sealed class MainForm : Form
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
         if (first.StorePage)
             _menu.Items.Add(Loc.T("store_library"), null, (_, _) => SelfUpdate.OpenUrl("ms-windows-store://downloadsandupdates"));
-        var checkable = rowsSel.Where(r => r.App?.IsWingetSource != true && (r.Item != null || r.App?.RetiredStoreApp != true)).ToList();
+        var checkable = rowsSel.Where(r => r.App?.IsWingetSource != true && (r.Item != null || r.App?.SupportEnded != true)).ToList();
         if (checkable.Count == 1)
             _menu.Items.Add(Loc.T("menu_check_one"), null, async (_, _) => await CheckOne(checkable[0])).Enabled = !busy;
         else if (checkable.Count > 1)

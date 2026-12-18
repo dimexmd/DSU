@@ -171,7 +171,7 @@ public sealed class AppState
     {
         var name = r.Name;
         if (Checking || JobRunning) return ("", false);
-        if (r.Item == null && r.App?.RetiredStoreApp == true) return (Loc.T("store_retired"), false);
+        if (r.Item == null && r.App?.SupportEnded == true) return (Loc.T("store_retired"), false);
         if (r.App?.IsWingetSource == true) return (Loc.T("winget_component"), false);
         try
         {
@@ -331,12 +331,12 @@ public sealed class AppState
         {
             if (!used.Add(a.Key)) continue;
             // A stale catalog entry is not an offer. Direct package updates were handled above.
-            if (a.RetiredStoreApp)
+            if (a.SupportEnded)
             {
                 rows.Add(new ProgramRow
                 {
-                    Name = a.Name, App = a, SourceText = "Microsoft Store",
-                    Status = IsAppIgnored(a) ? RowStatus.Ignored : RowStatus.Store,
+                    Name = a.Name, App = a, SourceText = a.RetiredStoreApp ? "Microsoft Store" : null,
+                    Status = IsAppIgnored(a) ? RowStatus.Ignored : RowStatus.Retired,
                     Note = Loc.T("store_retired_note")
                 });
                 continue;
@@ -677,14 +677,14 @@ public sealed class AppState
 
     /// <summary>Would the program be shown as "Не опознана" (before the catalog lookup)?</summary>
     bool IsPlainUnknown(InstalledApp a) =>
-        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
+        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && !a.SupportEnded && a.Version.Length > 0 &&
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         !Classifier.IsAbandoned(a) && !Classifier.IsComponent(a) && !Classifier.IsGame(a) &&
         !Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
 
     /// <summary>A program that updates itself and that winget didn't recognize: its version is looked up in the catalog too.</summary>
     bool IsUncheckedSelf(InstalledApp a) =>
-        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && a.Version.Length > 0 &&
+        !a.Recognized && a.ChocoId == null && a.Scope != InstallScope.Store && !a.SupportEnded && a.Version.Length > 0 &&
         !IsAppIgnored(a) && !Settings.Mappings.ContainsKey(a.Name) && !Settings.CustomSources.ContainsKey(a.Name) &&
         Classifier.IsSelfUpdatingName(a.Name) && !Classifier.IsWebApp(a) && !Nvidia.IsDriverApp(a);
 
