@@ -164,6 +164,7 @@ public sealed partial class MainForm : Form
         if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
+            if (_selfUpdating) return;
             // ✕ = exit (with a question unless "don't ask" was chosen). Tray is the _ button.
             var action = _state.Settings.CloseAction == "exit" ? "exit" : AskCloseAction();
             if (action == "exit")
@@ -195,6 +196,7 @@ public sealed partial class MainForm : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         bool busy = _state.Checking || _state.JobRunning;
+        if (_selfUpdating && _modern != null) return base.ProcessCmdKey(ref msg, keyData);
         if (keyData == Keys.F9) { SwitchShell(_modern == null, true); return true; }
         if (_modern != null)
         {
@@ -2016,6 +2018,7 @@ public sealed partial class MainForm : Form
     }
 
     bool _selfUpdating;
+    internal bool UpdatingDsu => _selfUpdating;
 
     async Task ApplySelfUpdate()
     {
@@ -2045,9 +2048,10 @@ public sealed partial class MainForm : Form
         Show(0);
         try
         {
-            if (await SelfUpdate.ApplyAsync(rel, new Progress<int>(Show)))
+            if (await SelfUpdate.ApplyAsync(rel, t => Show(t.Stage == SelfUpdate.Phase.Download ? Math.Max(0,t.Percent) : -1)))
             {
                 await Task.Delay(1200); // let the user read "restarting"
+                _selfUpdating = false;
                 _tray.ExitApp();
                 return;
             }
@@ -2478,12 +2482,7 @@ public sealed partial class MainForm : Form
         await _state.InstallFromBundleAsync(selected, AskClose);
     }
 
-    async Task ApplySelfUpdateAsk()
-    {
-        if (_state.NewDsu == null) return;
-        var r = Prompt(Loc.F("self_new", _state.NewDsu.Tag), Loc.T("app_title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-        if (r == DialogResult.OK) await ApplySelfUpdate();
-    }
+
 }
 
 /// <summary>ListView without flicker.</summary>

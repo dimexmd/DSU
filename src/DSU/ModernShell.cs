@@ -56,6 +56,7 @@ public sealed partial class MainForm
 
     internal static void SmokeTest()
     {
+        SelfUpdate.VerifyTransfer();
         foreach (var theme in new[] { "light", "dark" })
         {
             Theme.Init(theme);
@@ -74,8 +75,10 @@ public sealed partial class MainForm
                 Application.DoEvents();
                 shell.VerifyLayout(theme, view);
                 if (view == View.Settings) shell.VerifySettings(theme);
+                if (view == View.About) shell.VerifyAbout(theme);
             }
             shell.VerifyCancellation(theme);
+            shell.VerifyUpdate(theme);
             shell.CheckPrograms(new() { form._rows.Single(r=>r.Name=="7-Zip") },theme);
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
@@ -339,8 +342,12 @@ public sealed partial class MainForm
             title.Children.Add(Text(heading,24,true));
             header.Children.Add(title);
             if (State.LastError is string error) notices.Children.Add(Text(error,13,false,Red));
-            if (State.NewDsu is {} rel && !Busy)
-                notices.Children.Add(Button(F("self_new",rel.Tag)+"   ·   "+T("btn_self_update"),async ()=>await owner.ApplySelfUpdateAsk()));
+            if (State.NewDsu is {} rel && !Busy && page is View.Programs or View.Log)
+            {
+                var notice=Command("↓   DSU  "+VersionLabel(rel)+"    ·    "+T("btn_self_update"),()=>Offer(rel),true);
+                notice.HorizontalAlignment=W.HorizontalAlignment.Right;
+                notices.Children.Add(notice);
+            }
             Progress();
             RenderRows();
         }
@@ -761,46 +768,100 @@ public sealed partial class MainForm
             data.Children.Add(actions);
             content.Children.Add(Panel(data,20));
         }
-        bool checkingSelf;
-        void SelfPanel()
+        public void VerifyAbout(string theme)
         {
-            var updates=Block("down",T("sc_selfupd"));
-            var check=Button(T("btn_self_check"),async ()=>{
-                if (checkingSelf || Busy) return;
+            content.Children.Clear();
+            AboutPage(true);
+            Root.UpdateLayout();
+            if(notices.Children.Count!=0 || content.Children.Count!=5) throw new InvalidOperationException("About layout");
+            VerifyLayout(theme,View.About,"-Latest");
+        }
+
+        bool checkingSelf;
+        void SelfPanel(bool previewLatest=false)
+        {
+            var updates=new C.StackPanel();
+            updates.Children.Add(Text(T("sc_selfupd"),19,true));
+            var release=State.NewDsu;
+            var line=new C.DockPanel { Margin=new W.Thickness(0,14,0,14) };
+            var action=Button(Caption(release==null?"refresh":"down",T(release==null?"btn_self_check":"btn_self_update"),Color.White),async ()=>{
+                if(checkingSelf || Busy) return;
+                if(release!=null) { Offer(release); return; }
                 checkingSelf=true;
                 RenderRows();
                 try { await State.CheckSelfAsync(); }
                 finally { checkingSelf=false; RefreshPage(); }
             },true);
-            check.IsEnabled=!Busy&&!checkingSelf;
-            Field(updates,checkingSelf?T("self_checking"):State.SelfStatus.Length>0?State.SelfStatus:SelfUpdate.DisplayVersion,check);
-            Toggle(updates,"s_selfupd",State.Settings.CheckSelfUpdate,v=>State.Settings.CheckSelfUpdate=v);
-            Toggle(updates,"set_testbuilds",State.Settings.TestBuilds,v=>State.Settings.TestBuilds=v);
+            action.IsEnabled=!Busy&&!checkingSelf;
+            action.Padding=new W.Thickness(18,9,18,9);
+            Dock(line,action,C.Dock.Right);
+            bool latest=previewLatest || State.SelfStatus==T("self_latest")&&!checkingSelf;
+            var color=latest?Green:Accent;
+            Dock(line,Badge(latest?"check":release!=null?"down":"refresh",color),C.Dock.Left);
+            var status=Text(checkingSelf?T("self_checking"):release!=null?F("self_new",VersionLabel(release)):
+                latest?T("self_latest"):State.SelfStatus.Length>0?State.SelfStatus:SelfUpdate.DisplayVersion,16,true,color);
+            status.TextWrapping=W.TextWrapping.Wrap;
+            line.Children.Add(status);
+            updates.Children.Add(line);
+            updates.Children.Add(new C.Border { Background=Paint(Theme.P.Border),Height=1 });
+            if(page==View.Settings) Toggle(updates,"s_selfupd",State.Settings.CheckSelfUpdate,v=>State.Settings.CheckSelfUpdate=v);
+            Toggle(updates,"set_testbuilds",State.Settings.TestBuilds,v=>{
+                State.Settings.TestBuilds=v;
+                State.ResetSelfCheck();
+                RefreshPage();
+            },!checkingSelf);
             content.Children.Add(Panel(updates,20));
         }
-        void AboutPage()
+
+        void AboutPage(bool previewLatest=false)
         {
-            var hero=new C.DockPanel { Height=146 };
-            Dock(hero,new C.Image { Source=eagle, Width=114, Height=114, Margin=new W.Thickness(6,0,25,0) },C.Dock.Left);
-            var brand=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
-            brand.Children.Add(Text("DIMEX",34,true));
-            brand.Children.Add(Text("Software Updater",25));
-            brand.Children.Add(Text(SelfUpdate.DisplayVersion+"   ·   x64",16,false,Muted));
-            hero.Children.Add(brand);
-            var banner=Panel(hero,20);
-            banner.Background=new M.LinearGradientBrush(((M.SolidColorBrush)Paint(Theme.P.Panel)).Color,Paint(Theme.P.AccentSoft).Color,15);
-            content.Children.Add(banner);
-            SelfPanel();
-            var links=Block("info",T("links_dsu"));
-            foreach (var (key,path) in new[]{("GitHub",""),(T("versions_dsu"),"/releases")})
+            var hero=new C.Grid { Height=178 };
+            var waves=new C.Grid { Width=640,HorizontalAlignment=W.HorizontalAlignment.Right };
+            foreach(var path in new[]{
+                "M0,174 C220,170 240,0 420,55 S590,140 640,32 L640,178 L0,178Z",
+                "M0,178 C380,160 340,155 444,38 S590,85 640,0 L640,74 C400,10 480,185 0,178Z",
+                "M0,178 C300,150 230,34 431,91 S568,94 640,108 L640,162 C410,54 425,163 0,178Z" })
             {
-                var link=Button(key+"   ↗",()=>SelfUpdate.OpenUrl("https://github.com/dimexmd/DSU"+path));
-                link.HorizontalContentAlignment=W.HorizontalAlignment.Left;
-                link.FontSize=15;
-                link.Margin=new W.Thickness(0,3,0,3);
-                links.Children.Add(link);
+                var fill=new M.LinearGradientBrush();
+                fill.StartPoint=new W.Point(0,0); fill.EndPoint=new W.Point(1,.4);
+                fill.GradientStops.Add(new(M.Colors.Transparent,0));
+                fill.GradientStops.Add(new(M.Color.FromArgb(16,38,156,255),.42));
+                fill.GradientStops.Add(new(M.Color.FromArgb(131,24,137,249),.74));
+                fill.GradientStops.Add(new(M.Color.FromArgb(24,77,183,255),1));
+                waves.Children.Add(new System.Windows.Shapes.Path { Data=M.Geometry.Parse(path),Fill=fill });
             }
-            content.Children.Add(Panel(links,20));
+            hero.Children.Add(waves);
+            var brand=new C.StackPanel { Orientation=C.Orientation.Horizontal,VerticalAlignment=W.VerticalAlignment.Center };
+            brand.Children.Add(new C.Image { Source=eagle,Width=114,Height=114,Margin=new W.Thickness(28,0,22,0) });
+            var name=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
+            name.Children.Add(Text("DIMEX",36,true));
+            name.Children.Add(Text("Software Updater",26));
+            name.Children.Add(Text(CurrentLabel+"   ·   "+SelfUpdate.Variant+"   ·   x64",16,false,Muted));
+            brand.Children.Add(name);
+            hero.Children.Add(brand);
+            var banner=Panel(hero,0);
+            banner.SizeChanged+=(_,_)=>{
+                hero.Clip=new M.RectangleGeometry(new W.Rect(0,0,hero.ActualWidth,hero.ActualHeight),10,10);
+                waves.Opacity=Math.Clamp((hero.ActualWidth-530)/430,0,1);
+            };
+            banner.Margin=new W.Thickness(0,0,0,20);
+            banner.Background=new M.LinearGradientBrush(Paint(Theme.P.Panel).Color,Paint(Theme.P.AccentSoft).Color,15);
+            content.Children.Add(banner);
+            SelfPanel(previewLatest);
+            var title=Text(T("links_dsu"),19,true);
+            title.Margin=new W.Thickness(0,10,0,12);
+            content.Children.Add(title);
+            foreach(var (key,path,icon) in new[]{("dsu_git","","grid"),("versions_dsu","/releases","clock")})
+            {
+                var line=new C.DockPanel();
+                Dock(line,Text("↗",19,false,Muted),C.Dock.Right);
+                line.Children.Add(Caption(icon,T(key),path==""?Theme.P.Text:Accent));
+                var link=Button(line,()=>SelfUpdate.OpenUrl("https://github.com/dimexmd/DSU"+path));
+                link.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
+                link.Padding=new W.Thickness(18,10,18,10);
+                link.Margin=new W.Thickness(0,0,0,5);
+                content.Children.Add(link);
+            }
         }
     }
 }

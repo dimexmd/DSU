@@ -1205,6 +1205,13 @@ public sealed class AppState
         }
     }
 
+    public void ResetSelfCheck()
+    {
+        NewDsu = null;
+        SelfStatus = "";
+        Settings.LastSelfCheck = default;
+    }
+
     public async Task<bool> CheckSelfAsync()
     {
         try

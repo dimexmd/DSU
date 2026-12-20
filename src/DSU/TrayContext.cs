@@ -92,7 +92,7 @@ public sealed class TrayContext : ApplicationContext
 
     public async Task RunCheck()
     {
-        if (_state.Checking || _state.JobRunning) return;
+        if (_form?.UpdatingDsu == true || _state.Checking || _state.JobRunning) return;
         _timer.Stop();
         await _state.CheckAsync(notify: true);
         var s = _state.Settings;
@@ -174,6 +174,7 @@ public sealed class TrayContext : ApplicationContext
 
     public void ExitApp()
     {
+        if (_form?.UpdatingDsu == true) return;
         _timer.Stop();
         _tray.Visible = false;
         _showWait.Unregister(null);
