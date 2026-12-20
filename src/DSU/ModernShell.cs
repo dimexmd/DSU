@@ -676,6 +676,7 @@ public sealed partial class MainForm
             var line=Columns(name,Text(Value(r.Installed),14),Text(Available(r),14),pill,Text(Source(r),13));
             foreach(W.FrameworkElement cell in line.Children)
                 if(cell!=name) cell.HorizontalAlignment=W.HorizontalAlignment.Center;
+            AddDividers(line,false);
             var row=Row(line,()=>Details(r));
             var grid=new C.Grid();
             row.Margin=new W.Thickness(0,0,38,0);

@@ -36,12 +36,32 @@ public sealed partial class MainForm
             return menu;
         }
 
+        static void AddDividers(C.Grid grid, bool header)
+        {
+            var brush=Paint(Theme.IsDark?Color.FromArgb(165,187,218):Color.FromArgb(132,150,175));
+            brush.Opacity=header ? 0.55 : 0.19;
+            brush.Freeze();
+            for(int i=1;i<grid.ColumnDefinitions.Count;i++)
+            {
+                var rule=new C.Border {
+                    Width=1, Background=brush, IsHitTestVisible=false, SnapsToDevicePixels=true,
+                    HorizontalAlignment=W.HorizontalAlignment.Left,
+                    Margin=header ? new W.Thickness(0) : new W.Thickness(0,-8,0,-8)
+                };
+                // The source column disappears in narrow windows.
+                rule.SetBinding(W.UIElement.VisibilityProperty,new W.Data.Binding("Visibility") { Source=grid.Children[i] });
+                C.Grid.SetColumn(rule,i);
+                grid.Children.Add(rule);
+            }
+        }
+
         C.Grid TableHeader(params string[] keys)
         {
             var line=Columns(keys.Select(k=>Text(T(k),13,true,Muted)).ToArray());
             if(page==View.Programs)
             {
                 foreach(C.TextBlock label in line.Children) label.TextAlignment=W.TextAlignment.Center;
+                AddDividers(line,true);
                 selectAll=new C.CheckBox { VerticalAlignment=W.VerticalAlignment.Center,
                     HorizontalAlignment=W.HorizontalAlignment.Left, ToolTip=T("toggle_updates") };
                 selectAll.Click+=(_,e)=>{ e.Handled=true; owner.ToggleAllChecks(); RenderRows(); };

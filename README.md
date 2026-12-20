@@ -1,6 +1,8 @@
 # DIMEX Software Updater (DSU)
 
-## 2.0.0
+## 2.0.1
+
+Select individual updates or all eligible programs from the table. The download button shows the total selection across filters. Hover over a program name to see its path and click to open its folder when available.
 
 The WPF front end uses DSU’s own icons and the existing update engine. Press F9 to switch between WPF and classic mode. Right-click a program or use the dots to open its actions. Settings includes source switches, scheduling, language and notifications. All settings stay in WPF. General includes menu color, close behavior and shortcut cleanup. Files and data manages portable folders, bundle export/import and data location. Start with `--classic` to bypass WPF for this session. Theme changes take effect after restart. Download the Full x64 build for a self-contained installation.
 
