@@ -665,8 +665,8 @@ public sealed partial class MainForm
                 bool choco=Choco.FindExe()!=null;
                 Toggle(sources,"s_choco",choco&&s.SourceChoco,v=>s.SourceChoco=v,choco);
                 if(!choco)sources.Children.Add(Command(T("s_choco_none"),()=>SelfUpdate.OpenUrl("https://chocolatey.org/install")));
-                else if(owner._chocoStatus is {} chocoStatus) sources.Children.Add(Note(chocoStatus));
-                if(owner._wingetStatus is {} wingetStatus) sources.Children.Insert(2,Note(wingetStatus));
+                else if(MainForm._chocoStatus is {} chocoStatus) sources.Children.Add(Note(chocoStatus));
+                if(MainForm._wingetStatus is {} wingetStatus) sources.Children.Insert(2,Note(wingetStatus));
                 Toggle(sources,"s_web",s.SourceWeb,v=>s.SourceWeb=v);
                 Toggle(sources,"s_nv",s.SourceNvidia,v=>s.SourceNvidia=v);
                 Toggle(sources,"s_studio",s.NvidiaStudio,v=>s.NvidiaStudio=v,s.SourceNvidia);
