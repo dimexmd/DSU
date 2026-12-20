@@ -101,7 +101,7 @@ public sealed partial class MainForm
         readonly C.Primitives.UniformGrid tiles = new() { Rows = 1, Columns = 7 };
         readonly C.TextBox search = new();
         readonly C.Button clearSearch;
-        readonly C.ScrollViewer scroll = new() { VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto };
+        readonly C.ScrollViewer scroll = new() { ClipToBounds=true, Margin=new W.Thickness(0,0,0,5), VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto };
         readonly C.TextBlock progress = new();
         readonly C.ProgressBar bar = new() { Height = 4 };
         readonly C.Border drawer = new() { Width = 380, HorizontalAlignment = W.HorizontalAlignment.Right,
@@ -410,9 +410,17 @@ public sealed partial class MainForm
             tiles.Visibility = page == View.Programs ? W.Visibility.Visible : W.Visibility.Collapsed;
             if (page == View.Programs)
             {
-                var check = Button(Caption("refresh",T("btn_check_short"),Color.White),async ()=>await owner._tray.RunCheck(),true);
-                check.IsEnabled = !Busy;
-                check.VerticalAlignment = W.VerticalAlignment.Center;
+                download=Button(Glyph("down",Muted),async ()=>await owner.UpdateItems(owner.Chosen().ToList()));
+                download.VerticalAlignment=W.VerticalAlignment.Center;
+                download.Margin=new W.Thickness(8,0,0,0);
+                C.ToolTipService.SetShowOnDisabled(download,true);
+                SyncSelection();
+                Dock(header,download,C.Dock.Right);
+                var check=Button(Glyph("refresh",Accent),async ()=>await owner._tray.RunCheck());
+                check.ToolTip=T("tip_check");
+                W.Automation.AutomationProperties.SetName(check,T("btn_check_short"));
+                check.IsEnabled=!Busy;
+                check.VerticalAlignment=W.VerticalAlignment.Center;
                 Dock(header,check,C.Dock.Right);
                 Dock(header,find,C.Dock.Right);
                 var colors=FilterPalette().ToDictionary(x=>x.f);
@@ -533,16 +541,6 @@ public sealed partial class MainForm
             if (iconVersion != State.IconsVersion) { icons.Clear(); iconVersion = State.IconsVersion; }
             var list = owner.RowsFor(filter).Where(Matches)
                 .OrderBy(r=>r.SortGroup).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
-            var eligible = list.Where(owner.Checkable).Select(r=>r.Item!).ToList();
-            if (eligible.Count>0 && !Busy)
-            {
-                var chosen = eligible.Where(i=>!owner._unchecked.Contains(i.Id)).ToList();
-                var update = Button(F("btn_update_sel_n",chosen.Count),async ()=>await owner.UpdateItems(chosen),true);
-                update.IsEnabled = chosen.Count>0;
-                update.HorizontalAlignment=W.HorizontalAlignment.Right;
-                update.Margin=new W.Thickness(0,8,3,0);
-                fixedRows.Children.Add(update);
-            }
             columnBar.Width=content.ActualWidth;
             columnBar.Child=TableHeader("col_name","col_installed","col_available","col_status","col_source");
             if(list.Count==0)
@@ -606,25 +604,75 @@ public sealed partial class MainForm
             btn.Padding = new W.Thickness(0,3,0,3);
             return btn;
         }
+        C.Button download=new();
+        C.CheckBox selectAll=new();
+        void SyncSelection()
+        {
+            int count=owner.Chosen().Count(), total=State.Actionable.Count();
+            bool enabled=!Busy && count>0;
+            download.IsEnabled=enabled;
+            download.Background=enabled?Blue:Paint(Theme.P.Panel);
+            download.Content=enabled?Caption("down",count.ToString(),Color.White):Glyph("down",Muted);
+            var tip=count==0?T("tip_update_none"):count<total?F("tip_update_sel",count):F("tip_update_all",total);
+            download.ToolTip=tip;
+            W.Automation.AutomationProperties.SetName(download,tip);
+            selectAll.IsChecked=count==0?false:count==total?true:null;
+            selectAll.IsEnabled=!Busy && total>0 && filter!=Filter.Other;
+        }
+
+        C.TextBlock ProgramLink(ProgramRow row)
+        {
+            var label=Text(row.Name,15);
+            label.ToolTip=null;
+            label.HorizontalAlignment=W.HorizontalAlignment.Left;
+            if(row.App is not {} app) return label;
+            Task<string?>? lookup=null;
+            Task<string?> Resolve()=>lookup??=Task.Run(()=>ProgramPath(app));
+            label.MouseEnter+=async (_,_)=>{
+                var path=await Resolve();
+                if(path==null || !label.IsLoaded || !label.IsMouseOver) return;
+                label.ToolTip=path;
+                label.TextDecorations=W.TextDecorations.Underline;
+            };
+            label.MouseLeave+=(_,_)=>label.TextDecorations=null;
+            label.PreviewMouseLeftButtonDown+=async (_,e)=>{
+                e.Handled=true;
+                var path=await Resolve();
+                if(!label.IsLoaded) return;
+                var folder=path==null?null:Path.IsPathFullyQualified(path)?Path.GetDirectoryName(path):
+                    Environment.ExpandEnvironmentVariables(app.InstallLocation??"");
+                if(string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) { Details(row); return; }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe")
+                    { ArgumentList={folder} }); }
+                catch(System.ComponentModel.Win32Exception) { Details(row); }
+            };
+            return label;
+        }
+
         C.Grid ProgramLine(ProgramRow r)
         {
             var name = new C.DockPanel();
-            if (owner.Checkable(r) && !Busy)
+            var box=new C.CheckBox { VerticalAlignment=W.VerticalAlignment.Center,
+                Margin=new W.Thickness(0,0,7,0),IsEnabled=owner.Checkable(r) && !Busy };
+            W.Automation.AutomationProperties.SetName(box,r.Name);
+            if(box.IsEnabled)
             {
-                var id = r.Item!.Id;
-                var box = new C.CheckBox { IsChecked = !owner._unchecked.Contains(id), VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(0,0,7,0), ToolTip = r.Name };
-                box.Click += (_,e)=>{
-                    e.Handled = true;
-                    if (box.IsChecked==true) owner._unchecked.Remove(id); else owner._unchecked.Add(id);
+                var id=r.Item!.Id;
+                box.IsChecked=!owner._unchecked.Contains(id);
+                box.Click+=(_,e)=>{
+                    e.Handled=true;
+                    if(box.IsChecked==true) owner._unchecked.Remove(id); else owner._unchecked.Add(id);
                     owner.UpdateUpdateAllButton();
-                    RenderRows();
+                    SyncSelection();
                 };
-                Dock(name,box,C.Dock.Left);
             }
+            Dock(name,box,C.Dock.Left);
             Dock(name,AppImage(r.Name,r.IconKey),C.Dock.Left);
-            name.Children.Add(Text(r.Name,15));
+            name.Children.Add(ProgramLink(r));
             var pill=StatusBadge(r);
             var line=Columns(name,Text(Value(r.Installed),14),Text(Available(r),14),pill,Text(Source(r),13));
+            foreach(W.FrameworkElement cell in line.Children)
+                if(cell!=name) cell.HorizontalAlignment=W.HorizontalAlignment.Center;
             var row=Row(line,()=>Details(r));
             var grid=new C.Grid();
             row.Margin=new W.Thickness(0,0,38,0);

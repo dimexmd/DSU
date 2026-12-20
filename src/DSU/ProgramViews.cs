@@ -39,6 +39,15 @@ public sealed partial class MainForm
         C.Grid TableHeader(params string[] keys)
         {
             var line=Columns(keys.Select(k=>Text(T(k),13,true,Muted)).ToArray());
+            if(page==View.Programs)
+            {
+                foreach(C.TextBlock label in line.Children) label.TextAlignment=W.TextAlignment.Center;
+                selectAll=new C.CheckBox { VerticalAlignment=W.VerticalAlignment.Center,
+                    HorizontalAlignment=W.HorizontalAlignment.Left, ToolTip=T("toggle_updates") };
+                selectAll.Click+=(_,e)=>{ e.Handled=true; owner.ToggleAllChecks(); RenderRows(); };
+                line.Children.Add(selectAll);
+                SyncSelection();
+            }
             line.Margin=new W.Thickness(13,11,page==View.Programs?51:13,9);
             return line;
         }

@@ -73,6 +73,7 @@ public static class Loc
         ["sub_checked_at"] = ("✓ Checked at {0}", "✓ Проверено в {0}", "✓ Verificat la {0}"),
         ["sub_programs"] = ("Programs: {0}", "программ: {0}", "programe: {0}"),
         ["tip_check"] = ("Check (F5)", "Проверить (F5)", "Verifică (F5)"),
+        ["toggle_updates"] = ("Select or clear all updates", "Выбрать или снять все обновления", "Selectează sau deselectează toate actualizările"),
         ["tip_update_all"] = ("Update all: {0} (Ctrl+U)", "Обновить все: {0} (Ctrl+U)", "Actualizează tot: {0} (Ctrl+U)"),
         ["tip_update_sel"] = ("Update selected: {0} (Ctrl+U)", "Обновить выбранные: {0} (Ctrl+U)", "Actualizează selectate: {0} (Ctrl+U)"),
         ["tip_update_none"] = ("No updates to install", "Нет обновлений для установки", "Nu sunt actualizări de instalat"),

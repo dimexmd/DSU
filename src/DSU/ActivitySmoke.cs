@@ -25,6 +25,11 @@ public sealed partial class MainForm
                 Math.Abs(columnBar.ActualWidth-content.ActualWidth)>1)
                 throw new InvalidOperationException("Pinned columns moved or diverged from row width");
             VerifyLayout(theme,View.Programs,"-Scrolled");
+            scroll.ScrollToBottom();
+            Root.UpdateLayout();
+            if(Math.Abs(scroll.VerticalOffset-scroll.ScrollableHeight)>1)
+                throw new InvalidOperationException("Cannot reach last program");
+            VerifyLayout(theme,View.Programs,"-Bottom");
             scroll.ScrollToTop();
             owner._rows.RemoveAll(samplesToScroll.Contains);
             RefreshPage();
@@ -38,6 +43,28 @@ public sealed partial class MainForm
             var prior=new[]{"23.01","3.0.20","1.95.3","8.7.1","0.85.1","5.8.3"};
             var items=samples.Select((name,i)=>new UpdateItem { Name=name,Id="demo."+i,Current=prior[i],Available=versions[i],
                 State=i<2?UpdState.Done:i==2?UpdState.Running:UpdState.Queued }).ToList();
+            var choices=items.Take(2).Select(i=>new UpdateItem { Id=i.Id,Name=i.Name,
+                Current=i.Current,Available=i.Available,State=UpdState.Available }).ToList();
+            State.Items.AddRange(choices);
+            var rows=choices.Select(i=>new ProgramRow { Name=i.Name,Item=i,Status=RowStatus.Update }).ToList();
+            owner._rows.AddRange(rows);
+            RefreshPage();
+            Root.UpdateLayout();
+            if(!download.IsEnabled || selectAll.IsChecked!=true) throw new InvalidOperationException("Selection missing");
+            void Toggle()=>selectAll.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
+            Toggle();
+            if(download.IsEnabled || owner.Chosen().Any()) throw new InvalidOperationException("Clear all failed");
+            Toggle();
+            owner._unchecked.Add(choices[1].Id);
+            RenderRows();
+            Root.UpdateLayout();
+            if(selectAll.IsChecked!=null || owner.Chosen().Single()!=choices[0])
+                throw new InvalidOperationException("Partial selection failed");
+            VerifyLayout(theme,View.Programs,"-Selected");
+            owner._unchecked.Remove(choices[1].Id);
+            State.Items.RemoveAll(choices.Contains);
+            owner._rows.RemoveAll(rows.Contains);
+            RefreshPage();
             var retry=items[4];
             retry.State=UpdState.Failed;
             State.Items.Add(retry);

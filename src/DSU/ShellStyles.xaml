@@ -92,13 +92,13 @@
   <Setter Property="Template">
    <Setter.Value>
     <ControlTemplate TargetType="ScrollBar">
-     <Grid Background="Transparent">
+     <Grid Background="Transparent" ClipToBounds="True">
       <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
        <Track.DecreaseRepeatButton>
         <RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageUpCommand"/>
        </Track.DecreaseRepeatButton>
        <Track.Thumb>
-        <Thumb MinHeight="34" Cursor="Hand">
+        <Thumb Cursor="Hand">
          <Thumb.Template>
           <ControlTemplate TargetType="Thumb">
            <Border x:Name="grip" CornerRadius="3" Margin="4,2,2,2" Background="#897988A0"/>
@@ -124,7 +124,7 @@
     <Setter Property="Height" Value="12"/>
     <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="ScrollBar">
-     <Grid Background="Transparent">
+     <Grid Background="Transparent" ClipToBounds="True">
       <Track x:Name="PART_Track" IsDirectionReversed="False" Orientation="{TemplateBinding Orientation}">
        <Track.DecreaseRepeatButton>
         <RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageLeftCommand"/>
