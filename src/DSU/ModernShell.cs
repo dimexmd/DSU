@@ -557,6 +557,9 @@ public sealed partial class MainForm
                 var stack = Group(T(group.Key),group.Count());
                 foreach (var r in group) stack.Children.Add(ProgramLine(r));
             }
+            // Only separate adjacent groups. The final card ends at the scrollbar track.
+            if(content.Children.Count>0 && content.Children[content.Children.Count-1] is C.Border last)
+                last.Margin=new W.Thickness(0);
         }
 
         C.StackPanel Group(string name,int n)
