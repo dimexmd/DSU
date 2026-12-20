@@ -39,7 +39,7 @@ public sealed partial class MainForm
         C.Grid TableHeader(params string[] keys)
         {
             var line=Columns(keys.Select(k=>Text(T(k),13,true,Muted)).ToArray());
-            line.Margin=new W.Thickness(13,7,page==View.Programs?51:13,7);
+            line.Margin=new W.Thickness(13,11,page==View.Programs?51:13,9);
             return line;
         }
 

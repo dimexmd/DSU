@@ -1,3 +1,4 @@
+using C = System.Windows.Controls;
 using W = System.Windows;
 using static DSU.Loc;
 
@@ -10,6 +11,24 @@ public sealed partial class MainForm
         public void VerifyActivity(string theme)
         {
             scroll.BeginAnimation(W.UIElement.OpacityProperty,null);
+            var samplesToScroll=Enumerable.Range(1,50).Select(i=>new ProgramRow {
+                Name=$"App {i:00}",Status=RowStatus.Latest,App=new InstalledApp { Version="1.0" } }).ToList();
+            owner._rows.AddRange(samplesToScroll);
+            RefreshPage();
+            Root.UpdateLayout();
+            var columns=(C.Grid)columnBar.Child;
+            var start=columns.TranslatePoint(new W.Point(),Root);
+            scroll.ScrollToVerticalOffset(260);
+            Root.UpdateLayout();
+            var end=columns.TranslatePoint(new W.Point(),Root);
+            if(scroll.VerticalOffset<200 || !columns.IsVisible || Math.Abs(start.Y-end.Y)>1 ||
+                Math.Abs(columnBar.ActualWidth-content.ActualWidth)>1)
+                throw new InvalidOperationException("Pinned columns moved or diverged from row width");
+            VerifyLayout(theme,View.Programs,"-Scrolled");
+            scroll.ScrollToTop();
+            owner._rows.RemoveAll(samplesToScroll.Contains);
+            RefreshPage();
+            Root.UpdateLayout();
             var events=new List<JobEvent>();
             Updater.RunAsync(new[]{new JobItem { Id="test" }},events.Add,stopBeforeNext:()=>true).GetAwaiter().GetResult();
             if(events.Count!=1 || !events[0].JobDone) throw new InvalidOperationException("Stop queue failed");
@@ -28,6 +47,7 @@ public sealed partial class MainForm
             if(RetryTarget(entry)!=null) throw new InvalidOperationException("Retry changed source");
             State.Items.Remove(retry);
             retry.State=UpdState.Queued;
+            columnBar.Child=null;
             content.Children.Clear();
             headingText!.Text=T("q_title");
             QueuePage(items,"download",64);

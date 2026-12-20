@@ -107,11 +107,12 @@ public sealed partial class MainForm
             body.Children.Add(statusRow);
             body.Children.Add(ui.Bar);
             body.Children.Add(Note(T("dsu_hint")));
-            var actions=new C.WrapPanel { HorizontalAlignment=W.HorizontalAlignment.Right,Margin=new W.Thickness(0,8,0,0) };
+            var actions=new C.WrapPanel { HorizontalAlignment=W.HorizontalAlignment.Center,Margin=new W.Thickness(9,8,0,0) };
             actions.Children.Add(ui.Later);
             actions.Children.Add(ui.Install);
             body.Children.Add(actions);
             var card=Panel(new C.ScrollViewer { Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto },24);
+            card.HorizontalAlignment=W.HorizontalAlignment.Center;
             card.Width=496;
             card.VerticalAlignment=W.VerticalAlignment.Center;
             card.Margin=new W.Thickness(0,12,0,12);
@@ -155,6 +156,36 @@ public sealed partial class MainForm
             Root.Children.Add(layer);
         }
 
+        // Center in the DSU client area after WPF has measured the native frame.
+        // The WinForms owner can be on a monitor with a different DPI or a negative origin.
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr handle,out NativeBounds rect);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr handle,IntPtr after,int x,int y,int width,int height,uint flags);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct NativeBounds { public int Left,Top,Right,Bottom; }
+
+        W.Window StepWindow(SelfUpdate.Release rel)
+        {
+            var window=new W.Window { Title=T("app_title"),ResizeMode=W.ResizeMode.NoResize,Background=Paint(Bg),
+                SizeToContent=W.SizeToContent.WidthAndHeight,WindowStartupLocation=W.WindowStartupLocation.CenterOwner,
+                Content=Steps(rel,false),ShowInTaskbar=false };
+            var helper=new W.Interop.WindowInteropHelper(window) { Owner=owner.Handle };
+            void Center()
+            {
+                if(!window.IsVisible || owner.IsDisposed || !GetWindowRect(helper.Handle,out var bounds)) return;
+                var area=owner.RectangleToScreen(owner.ClientRectangle);
+                var screen=Screen.FromHandle(owner.Handle).WorkingArea;
+                int w=bounds.Right-bounds.Left,h=bounds.Bottom-bounds.Top;
+                int x=Math.Clamp(area.Left+(area.Width-w)/2,screen.Left,Math.Max(screen.Left,screen.Right-w));
+                int y=Math.Clamp(area.Top+(area.Height-h)/2,screen.Top,Math.Max(screen.Top,screen.Bottom-h));
+                SetWindowPos(helper.Handle,IntPtr.Zero,x,y,0,0,0x0015); // no resize, z-order change or activation
+            }
+            window.ContentRendered+=(_,_)=>Center();
+            window.SizeChanged+=(_,_)=>Center();
+            return window;
+        }
+
         async void Offer(SelfUpdate.Release rel)
         {
             if(Busy || checkingSelf || State.NewDsu!=rel) return;
@@ -174,10 +205,7 @@ public sealed partial class MainForm
                 if(window==null)
                 {
                     layer.Children.Clear();
-                    window=new W.Window { Title=T("app_title"),ResizeMode=W.ResizeMode.NoResize,Background=Paint(Bg),
-                        SizeToContent=W.SizeToContent.WidthAndHeight,WindowStartupLocation=W.WindowStartupLocation.CenterOwner,
-                        Content=Steps(rel,false),ShowInTaskbar=false };
-                    new W.Interop.WindowInteropHelper(window).Owner=owner.Handle;
+                    window=StepWindow(rel);
                     window.Closing+=(_,e)=>e.Cancel=!closing;
                     window.Show();
                 }
@@ -211,18 +239,43 @@ public sealed partial class MainForm
             var ui=new OfferControls(cancel);
             var layer=OfferLayer(rel,ui);
             ShowLayer(layer);
+            void VerifyCenter()
+            {
+                var card=(C.Border)layer.Children[0];
+                var center=card.TranslatePoint(new W.Point(card.ActualWidth/2,card.ActualHeight/2),Root);
+                if(Math.Abs(center.X-Root.ActualWidth/2)>1 || Math.Abs(center.Y-Root.ActualHeight/2)>1)
+                    throw new InvalidOperationException("Update card is not centered");
+            }
             ui.Report(new(SelfUpdate.Phase.Download,5242880,10485760,1048576));
             if(ui.Install.IsEnabled || ui.Bar.Value!=50) throw new InvalidOperationException("Unexpected download state");
             Root.UpdateLayout();
+            VerifyCenter();
             VerifyLayout(theme,View.Programs,"-Download");
             var result=ui.Ready();
             Root.UpdateLayout();
+            VerifyCenter();
             VerifyLayout(theme,View.Programs,"-Update");
             ui.Later.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
             if(!result.IsCompletedSuccessfully || result.Result || !cancel.IsCancellationRequested)
                 throw new InvalidOperationException("Dismissal failed");
             Root.Children.Remove(layer);
             layout.IsEnabled=true;
+            var testWindow=StepWindow(rel);
+            testWindow.Show();
+            try
+            {
+                testWindow.Dispatcher.Invoke(()=>{},W.Threading.DispatcherPriority.ApplicationIdle);
+                var client=owner.RectangleToScreen(owner.ClientRectangle);
+                var screen=Screen.FromHandle(owner.Handle).WorkingArea;
+                if(!GetWindowRect(new W.Interop.WindowInteropHelper(testWindow).Handle,out var box))
+                    throw new InvalidOperationException("Update window unavailable");
+                int width=box.Right-box.Left,height=box.Bottom-box.Top;
+                int x=Math.Clamp(client.Left+(client.Width-width)/2,screen.Left,Math.Max(screen.Left,screen.Right-width));
+                int y=Math.Clamp(client.Top+(client.Height-height)/2,screen.Top,Math.Max(screen.Top,screen.Bottom-height));
+                if(Math.Abs(x-box.Left)>1 || Math.Abs(y-box.Top)>1)
+                    throw new InvalidOperationException($"Update window at {box.Left},{box.Top}, expected {x},{y}");
+            }
+            finally { testWindow.Close(); }
             foreach(bool restarting in new[]{false,true})
             {
                 var steps=Steps(rel,restarting);

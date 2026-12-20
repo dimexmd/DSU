@@ -7,6 +7,23 @@ public sealed partial class MainForm : Form
     enum View { Programs, Log, Settings, About }
     enum Filter { All, Updates, Latest, Unknown, Ignored, Retired, Other }
 
+    static (Filter f, string glyph, Color fg, Color bg, Color card, Color edge)[] FilterPalette()
+    {
+        bool dk = Theme.IsDark;
+        Color C(string hex) => ColorTranslator.FromHtml(hex);
+        // icon color, circle, card background, card border — each card in its own tint
+        return new (Filter f, string glyph, Color fg, Color bg, Color card, Color edge)[]
+        {
+            (Filter.All, "grid", C(dk ? "#c9d3e3" : "#334155"), C(dk ? "#243149" : "#e8ecf2"), C(dk ? "#18243a" : "#f4f6f9"), C(dk ? "#2c3b58" : "#cfd6e0")),
+            (Filter.Updates, "down", C(dk ? "#ff8a7a" : "#c42b1c"), C(dk ? "#4a2026" : "#fde3df"), C(dk ? "#2a1b24" : "#fff4f2"), C(dk ? "#5a2a31" : "#f3b9b0")),
+            (Filter.Latest, "check", C(dk ? "#4cc38a" : "#0d7a3e"), C(dk ? "#173a2a" : "#d7f1e1"), C(dk ? "#14261f" : "#f1faf4"), C(dk ? "#1f4a35" : "#a9dcbd")),
+            (Filter.Unknown, "question", C(dk ? "#5aa0ff" : "#0f62c9"), C(dk ? "#16325c" : "#dbe8fc"), C(dk ? "#132540" : "#f2f7ff"), C(dk ? "#1f4073" : "#b3cdf3")),
+            (Filter.Retired, "retired", C(dk ? "#ffb566" : "#ad4b00"), C(dk ? "#50331d" : "#ffe6c7"), C(dk ? "#302319" : "#fff8ed"), C(dk ? "#855322" : "#f5bd80")),
+            (Filter.Other, "gear", C(dk ? "#c4b5fd" : "#6d45af"), C(dk ? "#392f50" : "#eee7ff"), C(dk ? "#261f34" : "#faf7ff"), C(dk ? "#574573" : "#ded2fa")),
+            (Filter.Ignored, "eyeoff", C(dk ? "#8b96a8" : "#6b6f78"), C(dk ? "#232e40" : "#e9eaed"), C(dk ? "#161f2e" : "#f7f7f8"), C(dk ? "#2a3549" : "#d3d5da")),
+        };
+    }
+
     static Color Bg => Theme.P.Bg;
     static Color NavBg => Theme.P.Nav;
     static Color NavSel => Theme.P.NavSel;
@@ -610,20 +627,7 @@ public sealed partial class MainForm : Form
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = Enum.GetValues<Filter>().Length, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0) };
         for (int i = 0; i < grid.ColumnCount; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / grid.ColumnCount));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        var pal = Theme.P;
-        bool dk = Theme.IsDark;
-        Color C(string hex) => ColorTranslator.FromHtml(hex);
-        // icon color, circle, card background, card border — each card in its own tint
-        var defs = new (Filter f, string glyph, Color fg, Color bg, Color card, Color edge)[]
-        {
-            (Filter.All, "grid", C(dk ? "#c9d3e3" : "#334155"), C(dk ? "#243149" : "#e8ecf2"), C(dk ? "#18243a" : "#f4f6f9"), C(dk ? "#2c3b58" : "#cfd6e0")),
-            (Filter.Updates, "down", C(dk ? "#ff8a7a" : "#c42b1c"), C(dk ? "#4a2026" : "#fde3df"), C(dk ? "#2a1b24" : "#fff4f2"), C(dk ? "#5a2a31" : "#f3b9b0")),
-            (Filter.Latest, "check", C(dk ? "#4cc38a" : "#0d7a3e"), C(dk ? "#173a2a" : "#d7f1e1"), C(dk ? "#14261f" : "#f1faf4"), C(dk ? "#1f4a35" : "#a9dcbd")),
-            (Filter.Unknown, "question", C(dk ? "#5aa0ff" : "#0f62c9"), C(dk ? "#16325c" : "#dbe8fc"), C(dk ? "#132540" : "#f2f7ff"), C(dk ? "#1f4073" : "#b3cdf3")),
-            (Filter.Retired, "retired", C(dk ? "#ffb566" : "#ad4b00"), C(dk ? "#50331d" : "#ffe6c7"), C(dk ? "#302319" : "#fff8ed"), C(dk ? "#855322" : "#f5bd80")),
-            (Filter.Other, "gear", C(dk ? "#c4b5fd" : "#6d45af"), C(dk ? "#392f50" : "#eee7ff"), C(dk ? "#261f34" : "#faf7ff"), C(dk ? "#574573" : "#ded2fa")),
-            (Filter.Ignored, "eyeoff", C(dk ? "#8b96a8" : "#6b6f78"), C(dk ? "#232e40" : "#e9eaed"), C(dk ? "#161f2e" : "#f7f7f8"), C(dk ? "#2a3549" : "#d3d5da")),
-        };
+        var defs = FilterPalette();
         for (int i = 0; i < defs.Length; i++)
         {
             var (f, glyph, fg, bg, cardBg, edge) = defs[i];

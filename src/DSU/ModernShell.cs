@@ -116,7 +116,8 @@ public sealed partial class MainForm
         static readonly string[] Keys = { "card_all","card_updates","card_latest","card_unknown","card_retired","card_other","card_ignored" };
         static readonly string[] Pages = { "nav_programs","nav_log","nav_settings","nav_about" };
         static readonly string[] Symbols = { "grid","clock","gear","info" };
-        static readonly string[] Badges = { "grid","down","check","question","retired","gear","eyeoff" };
+        readonly C.StackPanel fixedRows=new();
+        readonly C.Border columnBar=new() { HorizontalAlignment=W.HorizontalAlignment.Left };
         readonly C.TextBlock[] counts = new C.TextBlock[7];
         readonly C.Grid find = new();
         readonly C.TextBlock hint = Text(T("search"),13,false,Muted);
@@ -124,8 +125,21 @@ public sealed partial class MainForm
 
         static C.Image Glyph(string key, Color ink, int size = 20)
         {
+            if(SettingIcons.TryGetValue(key,out var geometry))
+            {
+                var pen=new M.Pen(Paint(ink),1.9) { StartLineCap=M.PenLineCap.Round,EndLineCap=M.PenLineCap.Round,LineJoin=M.PenLineJoin.Round };
+                var drawing=new M.DrawingGroup();
+                using(var dc=drawing.Open())
+                {
+                    dc.DrawRectangle(M.Brushes.Transparent,null,new W.Rect(0,0,24,24));
+                    dc.DrawGeometry(null,pen,geometry);
+                }
+                drawing.Freeze();
+                return new C.Image { Source=new M.DrawingImage(drawing),Width=size,Height=size,VerticalAlignment=W.VerticalAlignment.Center };
+            }
             using var stream = new MemoryStream();
-            Theme.Icon(key, size*2, ink).Save(stream,System.Drawing.Imaging.ImageFormat.Png);
+            var bitmap=Theme.Icon(key,size*2,ink); // Owned by the shared theme cache.
+            bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);
             stream.Position=0;
             return new C.Image { Source=BitmapSource(stream),Width=size,Height=size,VerticalAlignment=W.VerticalAlignment.Center };
         }
@@ -235,7 +249,7 @@ public sealed partial class MainForm
             Dock(layout,side,C.Dock.Left);
             layout.Children.Add(new C.Border { Padding = new W.Thickness(15,0,15,8), Child = Body() });
             const int headerHeight = 68, tileHeight = 84;
-            var logo = new C.StackPanel { Height = headerHeight + tileHeight + 74, Orientation = C.Orientation.Horizontal };
+            var logo = new C.StackPanel { Height = headerHeight + tileHeight + 36, Orientation = C.Orientation.Horizontal };
             // Follow the first group before scrolling, keeping navigation stationary while scrolling.
             Root.LayoutUpdated+=(_,_)=>{
                 if(page!=View.Programs || !nav.IsVisible || tableStart?.IsVisible!=true || tableStart.Parent!=content) return;
@@ -312,6 +326,10 @@ public sealed partial class MainForm
             Dock(body,header,C.Dock.Top);
             Dock(body,tiles,C.Dock.Top);
             Dock(body,notices,C.Dock.Top);
+            Dock(body,fixedRows,C.Dock.Top);
+            Dock(body,columnBar,C.Dock.Top);
+            // Match the viewport after WPF has reserved room for the vertical scrollbar.
+            content.SizeChanged+=(_,_)=>columnBar.Width=content.ActualWidth;
             Dock(body,progress,C.Dock.Bottom);
             Dock(body,bar,C.Dock.Bottom);
             scroll.Content = content;
@@ -397,15 +415,16 @@ public sealed partial class MainForm
                 check.VerticalAlignment = W.VerticalAlignment.Center;
                 Dock(header,check,C.Dock.Right);
                 Dock(header,find,C.Dock.Right);
-                Color[] colors = { Theme.P.Text, Red, Green, Accent, Orange, Theme.IsDark ? Color.Plum : Color.SlateBlue, Muted };
+                var colors=FilterPalette().ToDictionary(x=>x.f);
                 for (int i=0;i<Categories.Length;i++)
                 {
                     var f = Categories[i];
+                    var palette=colors[f];
                     var stack = new C.StackPanel();
                     var group=owner.RowsFor(f);
                     var number=group.Count().ToString();
                     if (search.Text.Trim().Length>0) number=group.Count(Matches)+"/"+number;
-                    var count = counts[i] = Text(number,22,true,colors[i]);
+                    var count = counts[i] = Text(number,22,true,palette.fg);
                     count.TextAlignment = W.TextAlignment.Center;
                     stack.Children.Add(count);
                     var label = Text(T(Keys[i]),13);
@@ -416,7 +435,7 @@ public sealed partial class MainForm
                     stack.Children.Add(label);
                     var inner=new C.DockPanel();
                     var badge=new C.Border { Width=34,Height=34,CornerRadius=new W.CornerRadius(17),
-                        Background=Paint(colors[i].Blend(Theme.P.Panel,.12f)),Child=Glyph(Badges[i],colors[i]) };
+                        Background=Paint(palette.bg),Child=Glyph(f==Filter.Other?"layers":palette.glyph,palette.fg) };
                     Dock(inner,badge,C.Dock.Left);
                     inner.Children.Add(stack);
                     var tile = Button(inner,()=>{ DismissScan(); filter = f; scroll.ScrollToTop(); RefreshPage(); });
@@ -428,7 +447,9 @@ public sealed partial class MainForm
                     };
                     tile.Padding = new W.Thickness(5,2,5,2);
                     tile.Margin = new W.Thickness(2,0,2,0);
-                    if (filter == f) { tile.BorderBrush = Blue; tile.BorderThickness = new W.Thickness(2); tile.Background = Paint(Theme.P.AccentSoft); }
+                    tile.Background=Paint(palette.card);
+                    tile.BorderBrush=filter==f?Blue:Paint(palette.edge);
+                    tile.BorderThickness=new W.Thickness(filter==f?2:1);
                     tiles.Children.Add(tile);
                 }
             }
@@ -498,6 +519,8 @@ public sealed partial class MainForm
         C.Border? tableStart;
         void RenderRows()
         {
+            fixedRows.Children.Clear();
+            columnBar.Child=null;
             tableStart=null;
             content.Children.Clear();
             content.MaxWidth = page is View.Settings or View.About ? 1160 : double.PositiveInfinity;
@@ -510,19 +533,23 @@ public sealed partial class MainForm
             if (iconVersion != State.IconsVersion) { icons.Clear(); iconVersion = State.IconsVersion; }
             var list = owner.RowsFor(filter).Where(Matches)
                 .OrderBy(r=>r.SortGroup).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
-            var title = new C.DockPanel { Margin = new W.Thickness(3,10,3,10) };
             var eligible = list.Where(owner.Checkable).Select(r=>r.Item!).ToList();
             if (eligible.Count>0 && !Busy)
             {
                 var chosen = eligible.Where(i=>!owner._unchecked.Contains(i.Id)).ToList();
                 var update = Button(F("btn_update_sel_n",chosen.Count),async ()=>await owner.UpdateItems(chosen),true);
                 update.IsEnabled = chosen.Count>0;
-                Dock(title,update,C.Dock.Right);
+                update.HorizontalAlignment=W.HorizontalAlignment.Right;
+                update.Margin=new W.Thickness(0,8,3,0);
+                fixedRows.Children.Add(update);
             }
-            title.Children.Add(Text(T(Keys[Array.IndexOf(Categories,filter)])+"   ·   "+list.Count,17,true));
-            content.Children.Add(title);
-            if (list.Count==0) { if(search.Text.Length>0) content.Children.Add(Text(F("search_none",search.Text))); return; }
-            content.Children.Add(TableHeader("col_name","col_installed","col_available","col_status","col_source"));
+            columnBar.Width=content.ActualWidth;
+            columnBar.Child=TableHeader("col_name","col_installed","col_available","col_status","col_source");
+            if(list.Count==0)
+            {
+                if(search.Text.Length>0) content.Children.Add(Text(F("search_none",search.Text)));
+                return;
+            }
             foreach (var group in list.GroupBy(r=>r.Status switch {
                 RowStatus.Game => "group_games", RowStatus.Component => "group_components",
                 RowStatus.SelfUpdate or RowStatus.SelfUpdating => "group_auto", RowStatus.Store => "rs_store",
@@ -640,9 +667,18 @@ public sealed partial class MainForm
             var line=new C.DockPanel { Margin=new W.Thickness(0,12,0,12) };
             control.VerticalAlignment=W.VerticalAlignment.Center;
             Dock(line,control,C.Dock.Right);
-            var symbol=key switch { "s_interval"=>"clock","set_theme"=>"grid","set_lang"=>"info",
-                "s_auto" or "at_start"=>"refresh","set_autostart"=>"up",_=>"gear" };
-            Dock(line,Badge(symbol,Muted),C.Dock.Left);
+            var symbol=key switch {
+                "set_theme"=>"moon","set_lang"=>"languages","set_navcolor"=>"palette","theme_restart"=>"rotate-ccw",
+                "s_auto"=>"calendar-check","s_interval"=>"clock","at_start"=>"play","set_autostart"=>"power",
+                "set_close"=>"panel-top-close","set_shortcuts"=>"trash-2","set_notify"=>"bell-ring",
+                "s_winget"=>"terminal","s_store"=>"shopping-bag","s_choco"=>"package","s_web"=>"globe",
+                "s_nv"=>"monitor-cog","s_studio"=>"brush","s_wu"=>"panels-top-left",
+                "s_selfupd"=>"cloud-download","set_testbuilds"=>"flask-conical",_=>"folder-open" };
+            var color=key switch {
+                "set_theme" or "set_navcolor" or "set_testbuilds" or "s_studio"=>Theme.IsDark?Color.Plum:Color.SlateBlue,
+                "s_auto" or "at_start" or "s_nv" or "s_selfupd"=>Green,
+                "set_notify" or "s_choco" or "set_shortcuts"=>Orange,_=>Accent };
+            Dock(line,Badge(symbol,color),C.Dock.Left);
             var labels=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
             var caption=Text(label,15,true);
             caption.TextWrapping=W.TextWrapping.Wrap;
@@ -681,7 +717,7 @@ public sealed partial class MainForm
             content.Children.Add(tabs);
             if (section==0)
             {
-                var look=Block("grid",T("sc_look"));
+                var look=Block("monitor",T("sc_look"));
                 var line=new C.WrapPanel();
                 foreach (var key in new[]{"light","dark","system"})
                 {
@@ -705,7 +741,7 @@ public sealed partial class MainForm
                 {
                     var restart=Button(T("btn_restart"),owner.Restart,true);
                     restart.IsEnabled=!Busy;
-                    Field(look,T("theme_restart"),restart);
+                    Field(look,T("theme_restart"),restart,"theme_restart");
                 }
                 var languages=new C.ComboBox { ItemsSource=new[]{"English","Română","Русский"},Width=190,Padding=new W.Thickness(9),
                     SelectedIndex=Lang switch { "en"=>0,"ro"=>1,_=>2 },IsEnabled=!Busy };
@@ -732,7 +768,7 @@ public sealed partial class MainForm
                     pick.Margin=new W.Thickness(5,0,0,0);
                     colors.Children.Add(pick);
                 }
-                Field(look,T("set_navcolor"),colors);
+                Field(look,T("set_navcolor"),colors,"set_navcolor");
                 content.Children.Add(Panel(look,20));
                 var checks=Block("refresh",T("sc_check"));
                 Toggle(checks,"s_auto",s.AutoCheck,v=>{s.AutoCheck=v;owner._tray.Reschedule();});
@@ -743,7 +779,7 @@ public sealed partial class MainForm
                 Toggle(checks,"at_start",s.CheckAtStartup,v=>s.CheckAtStartup=v);
                 Toggle(checks,"set_autostart",s.AutoStart,v=>{s.AutoStart=v; Settings.ApplyAutoStart(v);});
                 content.Children.Add(Panel(checks,20));
-                var behavior=Block("gear",T("behavior_dsu"));
+                var behavior=Block("sliders-horizontal",T("behavior_dsu"));
                 var close=new C.ComboBox { ItemsSource=new[]{T("set_close_ask"),T("set_close_exit")},
                     SelectedIndex=s.CloseAction=="exit"?1:0, Padding=new W.Thickness(8), MinWidth=190 };
                 close.SelectionChanged+=(_,_)=>{
@@ -751,13 +787,13 @@ public sealed partial class MainForm
                     s.CloseAction=close.SelectedIndex==1?"exit":"ask";
                     s.Save();
                 };
-                Field(behavior,T("set_close"),close);
+                Field(behavior,T("set_close"),close,"set_close");
                 Toggle(behavior,"set_shortcuts",s.DeleteNewShortcuts,v=>s.DeleteNewShortcuts=v);
                 content.Children.Add(Panel(behavior,20));
             }
             if (section==1)
             {
-                var sources=Block("search",T("set_sources"));
+                var sources=Block("database",T("set_sources"));
                 Toggle(sources,"s_winget",s.SourceWinget,v=>s.SourceWinget=v);
                 Toggle(sources,"s_store",s.SourceMsStore,v=>s.SourceMsStore=v);
                 bool choco=Choco.FindExe()!=null;
@@ -774,7 +810,7 @@ public sealed partial class MainForm
             }
             if(section==2)
             {
-                var alerts=Block("info",T("alerts_dsu"));
+                var alerts=Block("bell",T("alerts_dsu"));
                 Toggle(alerts,"set_notify",s.NotifyOnUpdates,v=>s.NotifyOnUpdates=v);
                 content.Children.Add(Panel(alerts,20));
             }
@@ -827,7 +863,7 @@ public sealed partial class MainForm
             folders.Children.Add(add);
             content.Children.Add(Panel(folders,20));
 
-            var bundles=Block("doc",T("set_bundles"));
+            var bundles=Block("package-open",T("set_bundles"));
             bundles.Children.Add(Note(T("set_bundles_hint")));
             var commands=new C.WrapPanel { IsEnabled=!Busy };
             commands.Children.Add(Command(T("bundle_export"),async()=>await owner.ExportBundle(),true));
@@ -835,7 +871,7 @@ public sealed partial class MainForm
             bundles.Children.Add(commands);
             content.Children.Add(Panel(bundles,20));
 
-            var data=Block("folder",T("sc_data"));
+            var data=Block("hard-drive",T("sc_data"));
             data.Children.Add(Note(T("sd_hint")));
             data.Children.Add(Panel(Note(Settings.DataDir)));
             var actions=new C.WrapPanel();
