@@ -92,9 +92,12 @@ public sealed class TrayContext : ApplicationContext
 
     public async Task RunCheck()
     {
+        if (_state.Checking || _state.JobRunning) return;
         _timer.Stop();
         await _state.CheckAsync(notify: true);
-        Schedule(null);
+        var s = _state.Settings;
+        Schedule(s.AutoCheck && (_state.Report is { Cancelled:true } or { Failed:true })
+            ? TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours,1,168)) : null);
     }
 
     void Schedule(TimeSpan? delay)

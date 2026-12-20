@@ -119,9 +119,11 @@ public static class Winget
             .Where(e => e.Available.Length > 0 && Regex.IsMatch(e.Id, "^[A-Za-z0-9]{12,14}$")).ToList());
     }
 
-    public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct)
+    public static async Task<List<WingetEntry>> GetUpgradesAsync(CancellationToken ct, Action? failed=null)
     {
-        var (_, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        var (code, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
+        ct.ThrowIfCancellationRequested();
+        if(code!=0) failed?.Invoke();
         SaveLast("winget-upgrade.txt", output);
         return ParseTable(output).Where(e => e.Id.Length > 0 && e.Available.Length > 0).ToList();
     }
@@ -134,9 +136,11 @@ public static class Winget
         return ParseTable(output);
     }
 
-    public static async Task<List<WingetEntry>> GetListAsync(CancellationToken ct)
+    public static async Task<List<WingetEntry>> GetListAsync(CancellationToken ct, Action? failed=null)
     {
-        var (_, output) = await RunAsync($"list {Common}", TimeSpan.FromMinutes(5), ct);
+        var (code, output) = await RunAsync($"list {Common}", TimeSpan.FromMinutes(5), ct);
+        ct.ThrowIfCancellationRequested();
+        if(code!=0) failed?.Invoke();
         SaveLast("winget-list.txt", output);
         return ParseTable(output);
     }

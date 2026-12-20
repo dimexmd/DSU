@@ -75,6 +75,7 @@ public sealed partial class MainForm
                 shell.VerifyLayout(theme, view);
                 if (view == View.Settings) shell.VerifySettings(theme);
             }
+            shell.VerifyCancellation(theme);
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
             form.AllowClose();
@@ -82,7 +83,7 @@ public sealed partial class MainForm
         }
     }
 
-    sealed class ModernShell
+    sealed partial class ModernShell
     {
         readonly MainForm owner;
         AppState State => owner._state;
@@ -230,7 +231,7 @@ public sealed partial class MainForm
             hint.Margin=new W.Thickness(36,0,4,0);
             hint.IsHitTestVisible=false;
             find.Children.Add(hint);
-            search.TextChanged += (_,_) => { drawer.Visibility=W.Visibility.Collapsed; hint.Visibility=search.Text.Length==0?W.Visibility.Visible:W.Visibility.Collapsed; scroll.ScrollToTop(); RefreshTiles(); RenderRows(); };
+            search.TextChanged += (_,_) => { DismissScan(); drawer.Visibility=W.Visibility.Collapsed; hint.Visibility=search.Text.Length==0?W.Visibility.Visible:W.Visibility.Collapsed; scroll.ScrollToTop(); RefreshTiles(); RenderRows(); };
             Root.Children.Add(drawer);
             drawer.Background = Paint(Theme.P.Panel);
             drawer.BorderBrush = Paint(Theme.P.Border);
@@ -254,7 +255,11 @@ public sealed partial class MainForm
             Dock(body,progress,C.Dock.Bottom);
             Dock(body,bar,C.Dock.Bottom);
             scroll.Content = content;
-            body.Children.Add(scroll);
+            var layers=new C.Grid();
+            layers.Children.Add(scroll);
+            layers.Children.Add(scanLayer);
+            body.Children.Add(layers);
+            SetupScanLayer();
             return body;
         }
         public void FocusSearch() { Navigate(View.Programs); search.Focus(); search.SelectAll(); }
@@ -314,7 +319,7 @@ public sealed partial class MainForm
                         Background=Paint(colors[i].Blend(Theme.P.Panel,.12f)),Child=Glyph(Badges[i],colors[i]) };
                     Dock(inner,badge,C.Dock.Left);
                     inner.Children.Add(stack);
-                    var tile = Button(inner,()=>{ filter = f; scroll.ScrollToTop(); RefreshPage(); });
+                    var tile = Button(inner,()=>{ DismissScan(); filter = f; scroll.ScrollToTop(); RefreshPage(); });
                     tile.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
                     tile.SizeChanged+=(_,_)=>badge.Visibility=tile.ActualWidth>=154?W.Visibility.Visible:W.Visibility.Collapsed;
                     tile.Padding = new W.Thickness(5,2,5,2);
@@ -323,6 +328,8 @@ public sealed partial class MainForm
                     tiles.Children.Add(tile);
                 }
             }
+            search.IsEnabled=!State.Checking;
+            tiles.IsEnabled=!State.Checking;
             var heading=page==View.Programs ? State.Checking ? T("sub_checking") : owner._title.Text : T(Pages[(int)page]);
             var title=new C.DockPanel();
             var glyph=Glyph(page==View.Programs?"refresh":Symbols[(int)page],Accent,25);
@@ -342,10 +349,14 @@ public sealed partial class MainForm
             progress.Foreground = Paint(Theme.P.Text);
             progress.Margin = new W.Thickness(4,5,4,2);
             progress.TextTrimming = W.TextTrimming.CharacterEllipsis;
-            progress.Text = State.Checking ? T(State.CheckStage) : show ? owner._progText.Text : owner._status.Text;
+            progress.Text = State.Checking
+                ? (page == View.Programs ? "" : T(State.CheckStage))
+                : (show ? owner._progText.Text : owner._status.Text);
+            progress.Visibility=progress.Text.Length==0?W.Visibility.Collapsed:W.Visibility.Visible;
             progress.ToolTip = progress.Text;
-            bar.Visibility = Busy ? W.Visibility.Visible : W.Visibility.Collapsed;
-            bar.IsIndeterminate = State.Checking || owner._progBar.Style == ProgressBarStyle.Marquee;
+            UpdateScan();
+            bar.Visibility = Busy && !State.Checking ? W.Visibility.Visible : W.Visibility.Collapsed;
+            bar.IsIndeterminate = !State.Checking && owner._progBar.Style == ProgressBarStyle.Marquee;
             bar.Value = owner._progBar.Value;
         }
 
@@ -371,6 +382,7 @@ public sealed partial class MainForm
         {
             content.Children.Clear();
             content.MaxWidth = page is View.Settings or View.About ? 1160 : double.PositiveInfinity;
+            if (page == View.Programs && State.Checking) return;
             if (page == View.Settings) { SettingsPage(); return; }
             if (page == View.About) { AboutPage(); return; }
             if (page == View.Log)

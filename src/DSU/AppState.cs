@@ -49,7 +49,19 @@ public sealed class AppState
     public event Action? StageChanged;
     List<WinUpdate.Driver>? _wuDrivers;
     DateTime _wuChecked;
-    void Stage(string key) { CheckStage = key; StageChanged?.Invoke(); }
+    CancellationTokenSource? _scan;
+    internal CheckReport? Report { get; private set; }
+    internal bool Stopping => _scan?.IsCancellationRequested == true;
+    internal bool CanStop => _scan is { IsCancellationRequested: false };
+    internal void StopCheck() => _scan?.Cancel();
+
+    void Stage(string key)
+    {
+        _scan?.Token.ThrowIfCancellationRequested();
+        CheckStage = key;
+        StageChanged?.Invoke();
+        _scan?.Token.ThrowIfCancellationRequested();
+    }
     /// <summary>Download/install progress of the current item (doesn't rebuild the lists).</summary>
     public event Action? ProgressChanged;
 
@@ -134,15 +146,17 @@ public sealed class AppState
     }
 
     /// <summary>Asks the program's own source for the newest version (stored like Chocolatey answers).</summary>
-    async Task RefreshCustom(InstalledApp a)
+    async Task RefreshCustom(InstalledApp a, CancellationToken ct = default)
     {
         if (!Settings.CustomSources.TryGetValue(a.Name, out var src)) return;
         try
         {
-            var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version);
+            var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version, ct);
+            ct.ThrowIfCancellationRequested();
             Web[a.Name] = new WebInfo { Version = ver ?? "", Url = url, Title = src.Kind, Checked = DateTime.Now };
         }
-        catch { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { if (ct.CanBeCanceled) Report?.Set("scan_custom",ScanStatus.Error); }
     }
 
     public async Task SetCustomSource(InstalledApp a, CustomSource? src)
@@ -459,6 +473,7 @@ public sealed class AppState
     {
         var res = new List<UpdateItem>();
         foreach (var a in apps) a.ChocoId = null;
+        Report?.Set("s_choco",ScanStatus.Running);
         Stage("chk_choco");
         var pkgs = (await Task.Run(() => Choco.Installed(), ct)).Where(p => !Choco.IsHelper(p.Id)).ToList();
         var ids = pkgs.Select(p => p.Id).ToHashSet(Cmp);
@@ -476,7 +491,10 @@ public sealed class AppState
 
         List<ChocoOutdated> outdated;
         try { outdated = await Choco.GetOutdatedAsync(ct); }
-        catch { return res; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { Report?.Set("s_choco",ScanStatus.Error); return res; }
+        ct.ThrowIfCancellationRequested();
+        Report?.Set("s_choco",ScanStatus.Finished);
         var titles = pkgs.GroupBy(p => p.Id, Cmp).ToDictionary(g => g.Key, g => g.First().Title, Cmp);
         foreach (var o in outdated)
         {
@@ -642,7 +660,8 @@ public sealed class AppState
             NvidiaLatest = await Nvidia.CheckAsync(Gpu, Settings.NvidiaStudio, prev, ct)
                            ?? new NvidiaInfo { Gpu = Gpu.Name, Studio = Settings.NvidiaStudio, Checked = DateTime.Now }; // card not in NVIDIA's list
         }
-        catch { } // offline: keep the last answer
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { if (ct.CanBeCanceled) Report?.Set("s_nv",ScanStatus.Error); } // keep last answer
     }
 
     /// <summary>A newer NVIDIA driver not announced yet, as a notification line.</summary>
@@ -830,6 +849,15 @@ public sealed class AppState
     public async Task CheckAsync(bool notify)
     {
         if (Checking || JobRunning) return;
+        using var cancellation = new CancellationTokenSource();
+        var ct = cancellation.Token;
+        _scan = cancellation;
+        var report = Report = new CheckReport(Settings);
+        var oldGpu = Gpu;
+        var oldNvidia = NvidiaLatest;
+        var oldWeb = new Dictionary<string,WebInfo>(Web, Cmp);
+        var oldError = LastError;
+        CheckStage = "chk_scan";
         Checking = true;
         _checkStarted = DateTime.Now;
         LastError = null;
@@ -838,51 +866,69 @@ public sealed class AppState
         {
             Stage("chk_scan");
             var folders = Settings.PortableFolders.ToList();
-            var apps = await Task.Run(() => Scanner.Scan(folders));
+            var apps = await Task.Run(() => Scanner.Scan(folders)).WaitAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            report.Set("s_store",ScanStatus.Running);
 
             var catalogTask = Settings.SourceMsStore
-                ? StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray())
+                ? StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray(),ct)
                 : Task.CompletedTask;
 
             // NVIDIA driver: its own source, works even without winget.
             if (Settings.SourceNvidia)
             {
+                report.Set("s_nv",ScanStatus.Running);
                 Stage("chk_nvidia");
-                await RefreshNvidiaAsync(force: false);
+                await RefreshNvidiaAsync(false,ct);
+                report.Set("s_nv", Gpu==null ? ScanStatus.Skipped :
+                    ReferenceEquals(oldNvidia,NvidiaLatest) ? ScanStatus.Cached : ScanStatus.Finished);
             }
             else Gpu = null;
 
+            ct.ThrowIfCancellationRequested();
             var prev = Items.GroupBy(i => i.Source + "|" + i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
             if (Winget.FindExe() == null)
             {
                 foreach (var app in apps.Where(a => a.Scope == InstallScope.Store))
                     app.StoreResult = StoreCheck.Failed;
+                report.Set("s_winget",ScanStatus.Error);
+                report.Set("s_store",ScanStatus.Error);
                 await catalogTask;
+                ct.ThrowIfCancellationRequested();
                 // Without winget, Chocolatey (if it is here) still works.
                 if (Settings.SourceChoco && Choco.FindExe() != null)
                 {
-                    var only = await ChocoItemsAsync(apps, prev, CancellationToken.None);
+                    var only = await ChocoItemsAsync(apps, prev, ct);
+                    ct.ThrowIfCancellationRequested();
+                    _scan = null;
                     Items = only;
                     var freshC = only.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
                     if (notify && freshC.Count > 0) NewUpdatesFound?.Invoke(freshC);
                 }
+                _scan = null;
+                Stage("chk_icons");
                 Apps = apps;
                 SaveCache();
                 if (notify && NewNvidiaDriver() is { } nvOnly) NewUpdatesFound?.Invoke(new List<UpdateItem> { nvOnly });
                 IconsByKey = await Task.Run(() => apps.Select(a => (a.Key, bmp: Icons.Load(a))).Where(x => x.bmp != null)
                     .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().bmp!));
                 IconsVersion++;
+                report.Failed=true;
                 LastError = Loc.T("err_no_winget");
                 return;
             }
 
             // winget calls one after another: it does not like parallel runs.
-            var ct = CancellationToken.None;
+            report.Set("s_winget",ScanStatus.Running);
             Stage("chk_winget");
             var ids = await Winget.GetExportIdsAsync(ct);
-            var ups = (await Winget.GetUpgradesAsync(ct))
+            ct.ThrowIfCancellationRequested();
+            var ups = (await Winget.GetUpgradesAsync(ct,()=>report.Set("s_winget",ScanStatus.Error)))
                 .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
                 .ToList();
+            ct.ThrowIfCancellationRequested();
+
+
             bool storeOk = false;
             if (Settings.SourceMsStore)
             {
@@ -893,9 +939,13 @@ public sealed class AppState
                 ups.AddRange(store.Rows.Where(u => seen.Add(u.Id)));
             }
             Stage("chk_compare");
-            var list = await Winget.GetListAsync(ct);
+            var list = await Winget.GetListAsync(ct,()=>report.Set("s_winget",ScanStatus.Error));
+            ct.ThrowIfCancellationRequested();
+            report.Set("s_winget",ScanStatus.Finished);
 
             await catalogTask;
+            ct.ThrowIfCancellationRequested();
+            report.Set("s_store",storeOk && !apps.Any(a=>a.CatalogDiagnostic=="scan:timeout") ? ScanStatus.Finished : ScanStatus.Error);
             // Some winget versions report additional Store upgrades only in the installed list.
             if (Settings.SourceMsStore)
             {
@@ -956,12 +1006,13 @@ public sealed class AppState
                 items.Add(it);
             }
 
-            if (Settings.Mappings.Count > 0) Stage("chk_mapped");
+            if (Settings.Mappings.Count > 0) { report.Set("s_winget",ScanStatus.Running); Stage("chk_mapped"); }
             // Programs the user mapped to a winget id by hand: compare with the newest version there.
             foreach (var (name, id) in Settings.Mappings.ToList())
             {
                 var app = apps.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
                 if (app == null || app.Recognized || items.Any(i => Cmp.Equals(i.Id, id))) continue;
+                ct.ThrowIfCancellationRequested();
                 var latest = await Winget.LatestVersionAsync(id, ct);
                 if (latest == null || Classifier.CompareVersions(latest, app.Version) <= 0) continue;
                 var it = new UpdateItem
@@ -978,6 +1029,9 @@ public sealed class AppState
             }
 
             // Chocolatey on this PC: its programs and their updates, joined with winget's list without doubles.
+            report.Set("s_winget",ScanStatus.Finished);
+            void CountCandidates() => report.Candidates = items.Count(i=> !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed);
+            CountCandidates();
             bool chocoHere = Settings.SourceChoco && Choco.FindExe() != null;
             if (chocoHere)
             {
@@ -986,7 +1040,12 @@ public sealed class AppState
                         it.IconKey ??= apps.FirstOrDefault(a => a.Scope != InstallScope.Portable && (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
                 MergeChoco(items, await ChocoItemsAsync(apps, prev, ct), apps);
             }
-            else foreach (var a in apps) a.ChocoId = null;
+            else
+            {
+                report.Set("s_choco",ScanStatus.Skipped);
+                foreach (var a in apps) a.ChocoId = null;
+            }
+            CountCandidates();
 
             // Programs winget doesn't know: ask the Chocolatey catalog (once a day per program).
             if (Settings.SourceWeb)
@@ -997,14 +1056,17 @@ public sealed class AppState
                     .Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(60).ToList();
                 if (ask.Count > 0)
                 {
+                    report.Set("s_web",ScanStatus.Running);
                     Stage("chk_web");
                     var found = new System.Collections.Concurrent.ConcurrentDictionary<string, WebInfo>(StringComparer.OrdinalIgnoreCase);
-                    await Parallel.ForEachAsync(ask, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (name, token) =>
+                    await Parallel.ForEachAsync(ask, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken=ct }, async (name, token) =>
                     {
                         try { found[name] = await Chocolatey.LookupAsync(name, token); } catch { }
                     });
                     foreach (var (k, v) in found) Web[k] = v;
+                    report.Set("s_web",found.Count==ask.Count?ScanStatus.Finished:ScanStatus.Error);
                 }
+                else report.Set("s_web",ScanStatus.Skipped);
             }
 
             // Programs the catalog shows as outdated: winget may know them by name though its full list didn't.
@@ -1012,10 +1074,15 @@ public sealed class AppState
             {
                 var byName = apps.Where(NewerOnWeb).GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(g => g.First()).Take(10).ToList();
-                if (byName.Count > 0) Stage("chk_byname");
+                if (byName.Count > 0) { report.Set("s_winget",ScanStatus.Running); Stage("chk_byname"); }
                 foreach (var a in byName)
+                {
+                    ct.ThrowIfCancellationRequested();
                     if (await WingetByNameAsync(a, prev, ct) is { } bi && !items.Any(i => Cmp.Equals(i.Id, bi.Id)))
                         items.Add(bi);
+                }
+                report.Set("s_winget",ScanStatus.Finished);
+                CountCandidates();
             }
 
             // User's own sources (GitHub / web page) for programs no catalog knows
@@ -1023,13 +1090,21 @@ public sealed class AppState
                 .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             if (custom.Count > 0)
             {
+                report.Set("scan_custom",ScanStatus.Running);
                 Stage("chk_custom");
-                foreach (var a in custom) await RefreshCustom(a);
+                foreach (var a in custom)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await RefreshCustom(a,ct);
+                }
+                report.Set("scan_custom",ScanStatus.Finished);
             }
+            else report.Set("scan_custom",ScanStatus.Skipped);
 
             // Drivers from Windows Update (Realtek, Intel, chipset…); the search can take a while
             if (Settings.SourceWinUpdate)
             {
+                report.Set("s_wu",ScanStatus.Running);
                 Stage("chk_wu");
                 try
                 {
@@ -1037,12 +1112,11 @@ public sealed class AppState
                     if (_wuDrivers == null || DateTime.Now - _wuChecked > TimeSpan.FromHours(12))
                     {
                         var search = Task.Run(WinUpdate.SearchDrivers);
-                        if (await Task.WhenAny(search, Task.Delay(TimeSpan.FromMinutes(3))) == search)
-                        {
-                            _wuDrivers = search.Result;
-                            _wuChecked = DateTime.Now;
-                        }
+                        _wuDrivers = await search.WaitAsync(TimeSpan.FromMinutes(3),ct);
+                        _wuChecked = DateTime.Now;
+                        report.Set("s_wu",ScanStatus.Finished);
                     }
+                    else report.Set("s_wu",ScanStatus.Cached);
                     if (_wuDrivers != null)
                         foreach (var d in _wuDrivers)
                         {
@@ -1057,17 +1131,20 @@ public sealed class AppState
                             items.Add(wi);
                         }
                 }
-                catch { } // Windows Update unavailable (service off, policy): skip quietly
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { report.Set("s_wu",ScanStatus.Error); }
             }
 
             Stage("chk_icons");
             // Icons: only new programs are read, the rest come from memory.
+            CountCandidates();
             var oldIcons = IconsByKey;
             var icons = await Task.Run(() =>
             {
                 var d = new Dictionary<string, Bitmap>();
                 foreach (var a in apps)
                 {
+                    ct.ThrowIfCancellationRequested();
                     if (d.ContainsKey(a.Key)) continue;
                     if (oldIcons.TryGetValue(a.Key, out var b) || (b = Icons.Load(a)!) != null) d[a.Key] = b;
                 }
@@ -1076,6 +1153,8 @@ public sealed class AppState
             foreach (var it in items)
                 it.IconKey ??= apps.FirstOrDefault(a => a.Scope != InstallScope.Portable && (it.Source != Winget.Store || a.Scope == InstallScope.Store) && Scanner.SameApp(a.Name, it.Name))?.Key;
             // Old bitmaps are not disposed here: the window may still be showing one (progress panel).
+            ct.ThrowIfCancellationRequested();
+            _scan = null; // Commit the complete scan before sending notifications.
             IconsByKey = icons;
             IconsVersion++;
 
@@ -1091,17 +1170,31 @@ public sealed class AppState
             if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
 
             if (Settings.CheckSelfUpdate && (Settings.LastSelfCheck == null || DateTime.Now - Settings.LastSelfCheck > TimeSpan.FromHours(20)))
+            {
+                Stage("self_checking");
                 await CheckSelfAsync();
+            }
 
             Settings.Save();
             SaveCache();
         }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            report.Cancelled = true;
+            Gpu = oldGpu;
+            NvidiaLatest = oldNvidia;
+            Web = oldWeb;
+            LastError = oldError;
+        }
         catch (Exception ex)
         {
+            report.Failed = true;
             LastError = Loc.F("err_check", ex.Message);
         }
         finally
         {
+            _scan=null;
+            report.Finish();
             Checking = false;
             LastCheckDuration = DateTime.Now - _checkStarted;
             if (_portablePending) await RefreshPortableAsync();

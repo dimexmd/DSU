@@ -142,7 +142,9 @@ public static class Choco
     /// </summary>
     public static async Task<List<ChocoOutdated>> GetOutdatedAsync(CancellationToken ct)
     {
-        var (_, output) = await RunAsync("outdated -r --ignore-pinned --ignore-unfound", TimeSpan.FromMinutes(5), ct);
+        var (code, output) = await RunAsync("outdated -r --ignore-pinned --ignore-unfound", TimeSpan.FromMinutes(5), ct);
+        ct.ThrowIfCancellationRequested();
+        if (code is not (0 or 2)) throw new InvalidOperationException($"choco outdated: {code}");
         var list = ParsePiped(output);
         var ids = list.Select(o => o.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return list.Where(o => !IsHelper(o.Id) && !(BaseId(o.Id) != o.Id && ids.Contains(BaseId(o.Id)))).ToList();

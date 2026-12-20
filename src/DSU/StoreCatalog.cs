@@ -18,10 +18,11 @@ internal static class StoreCatalog
         MaxResponseContentBufferSize = 8 * 1024 * 1024
     };
 
-    public static async Task ScanAsync(IEnumerable<InstalledApp> apps)
+    public static async Task ScanAsync(IEnumerable<InstalledApp> apps, CancellationToken cancellation = default)
     {
         var packages = apps.Where(a => a.Scope == InstallScope.Store && !a.IsWingetSource && !a.RetiredStoreApp).ToArray();
-        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        budget.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
             await Parallel.ForEachAsync(packages,
@@ -29,6 +30,7 @@ internal static class StoreCatalog
                 async (app, ct) => { app.CatalogVersion = await CheckAsync(app, ct); });
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested) { }
+        cancellation.ThrowIfCancellationRequested();
         foreach (var app in packages) app.CatalogDiagnostic ??= "scan:timeout";
         try
         {
