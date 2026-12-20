@@ -43,7 +43,7 @@ public sealed partial class MainForm
             var prior=new[]{"23.01","3.0.20","1.95.3","8.7.1","0.85.1","5.8.3"};
             var items=samples.Select((name,i)=>new UpdateItem { Name=name,Id="demo."+i,Current=prior[i],Available=versions[i],
                 State=i<2?UpdState.Done:i==2?UpdState.Running:UpdState.Queued }).ToList();
-            var choices=items.Take(2).Select(i=>new UpdateItem { Id=i.Id,Name=i.Name,
+            var choices=items.Skip(1).Take(2).Select(i=>new UpdateItem { Id=i.Id,Name=i.Name,
                 Current=i.Current,Available=i.Available,State=UpdState.Available }).ToList();
             State.Items.AddRange(choices);
             var rows=choices.Select(i=>new ProgramRow { Name=i.Name,Item=i,Status=RowStatus.Update }).ToList();
