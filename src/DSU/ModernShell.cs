@@ -130,7 +130,7 @@ public sealed partial class MainForm
             return line;
         }
 
-        public void VerifyLayout(string theme, View view)
+        public void VerifyLayout(string theme, View view, string suffix = "")
         {
             if (Root.ActualWidth < 500 || Root.ActualHeight < 300) throw new InvalidOperationException("Empty WPF host");
             if (view==View.Programs)
@@ -146,7 +146,7 @@ public sealed partial class MainForm
             frame.Render(Root);
             if (view==View.Log || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
             Directory.CreateDirectory("ui-check");
-            using var file=File.Create($"ui-check/{theme}-{view}{(view==View.Settings && section!=0 ? "-"+section : "")}.png");
+            using var file=File.Create($"ui-check/{theme}-{view}{suffix}{(view==View.Settings && section!=0 ? "-"+section : "")}.png");
             var png=new M.Imaging.PngBitmapEncoder();
             png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
             png.Save(file);

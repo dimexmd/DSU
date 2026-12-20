@@ -34,6 +34,7 @@ public sealed partial class MainForm
                 Root.UpdateLayout();
                 if (scanLayer.IsVisible && scanAction?.IsEnabled==true)
                 {
+                    VerifyLayout(theme,View.Programs,"-Scan");
                     scanAction.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
                     clicked=true;
                 }
