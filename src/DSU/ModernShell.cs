@@ -73,6 +73,7 @@ public sealed partial class MainForm
                 shell.Root.UpdateLayout();
                 Application.DoEvents();
                 shell.VerifyLayout(theme, view);
+                if (view == View.Settings) shell.VerifySettings(theme);
             }
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
@@ -144,7 +145,7 @@ public sealed partial class MainForm
             frame.Render(Root);
             if (view==View.Log || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
             Directory.CreateDirectory("ui-check");
-            using var file=File.Create($"ui-check/{theme}-{view}.png");
+            using var file=File.Create($"ui-check/{theme}-{view}{(view==View.Settings && section!=0 ? "-"+section : "")}.png");
             var png=new M.Imaging.PngBitmapEncoder();
             png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
             png.Save(file);
@@ -280,6 +281,7 @@ public sealed partial class MainForm
                 var btn = Button(line,()=>Navigate(v),v==page);
                 btn.HorizontalContentAlignment = W.HorizontalAlignment.Left;
                 btn.Margin = new W.Thickness(7,0,7,5);
+                if (v==page) btn.Background=Paint(Theme.Nav(State.Settings.NavColor).Strong);
                 btn.Height = 42;
                 btn.BorderThickness = new W.Thickness(0);
                 nav.Children.Add(btn);
@@ -524,7 +526,22 @@ public sealed partial class MainForm
             drawer.Visibility = W.Visibility.Visible;
         }
 
+        static readonly string[] Sections = { "basic_dsu", "set_sources", "alerts_dsu", "sc_selfupd", "files_dsu" };
         int section;
+
+        public void VerifySettings(string theme)
+        {
+            for (int i=1; i<=Sections.Length; i++)
+            {
+                var tabs=(C.WrapPanel)content.Children[0];
+                var button=(C.Button)tabs.Children[i%Sections.Length];
+                button.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
+                Root.UpdateLayout();
+                if (owner._modern!=this || page!=View.Settings || section!=i%Sections.Length || content.Children.Count<2)
+                    throw new InvalidOperationException("Settings navigation left the modern shell");
+                VerifyLayout(theme,View.Settings);
+            }
+        }
         static C.StackPanel Block(string icon, string title)
         {
             var stack=new C.StackPanel();
@@ -556,10 +573,10 @@ public sealed partial class MainForm
         {
             var s=State.Settings;
             var tabs=new C.WrapPanel { Margin=new W.Thickness(0,0,0,15) };
-            string[] labels={"basic_dsu","set_sources","alerts_dsu","sc_selfupd"};
+            var labels=Sections;
             foreach (var index in Enumerable.Range(0,labels.Length))
             {
-                var tab=Button(T(labels[index]),()=>{section=index;RenderRows();},section==index);
+                var tab=Button(T(labels[index]),()=>{section=index;scroll.ScrollToTop();RenderRows();},section==index);
                 tab.Margin=new W.Thickness(0,0,8,4);
                 tab.FontSize=14;
                 tabs.Children.Add(tab);
@@ -601,6 +618,24 @@ public sealed partial class MainForm
                     if(lang!=Lang)owner.BeginInvoke(new Action(()=>owner.SetLanguage(lang)));
                 };
                 Field(look,T("set_lang"),languages);
+                var colors=new C.WrapPanel();
+                foreach (var key in Theme.NavKeys)
+                {
+                    var swatch=new C.Border { Background=Paint(Theme.Nav(key).Strong),Width=38,Height=20,CornerRadius=new W.CornerRadius(5) };
+                    if (s.NavColor==key) swatch.Child=Glyph("check",Color.White,16);
+                    var pick=Button(swatch,()=>{
+                        s.NavColor=key;
+                        s.Save();
+                        owner.ApplyNavColor();
+                        Theme.Caption(owner,Theme.Nav("light"));
+                        RefreshPage();
+                    });
+                    pick.ToolTip=T("navc_"+key);
+                    W.Automation.AutomationProperties.SetName(pick,T("navc_"+key));
+                    pick.Margin=new W.Thickness(5,0,0,0);
+                    colors.Children.Add(pick);
+                }
+                Field(look,T("set_navcolor"),colors);
                 content.Children.Add(Panel(look,20));
                 var checks=Block("refresh",T("sc_check"));
                 Toggle(checks,"s_auto",s.AutoCheck,v=>{s.AutoCheck=v;owner._tray.Reschedule();});
@@ -610,6 +645,17 @@ public sealed partial class MainForm
                 Field(checks,T("s_interval"),hours);
                 Toggle(checks,"set_autostart",s.AutoStart,v=>{s.AutoStart=v; Settings.ApplyAutoStart(v);});
                 content.Children.Add(Panel(checks,20));
+                var behavior=Block("gear",T("behavior_dsu"));
+                var close=new C.ComboBox { ItemsSource=new[]{T("set_close_ask"),T("set_close_exit")},
+                    SelectedIndex=s.CloseAction=="exit"?1:0, Padding=new W.Thickness(8), MinWidth=190 };
+                close.SelectionChanged+=(_,_)=>{
+                    if(close.SelectedIndex<0)return;
+                    s.CloseAction=close.SelectedIndex==1?"exit":"ask";
+                    s.Save();
+                };
+                Field(behavior,T("set_close"),close);
+                Toggle(behavior,"set_shortcuts",s.DeleteNewShortcuts,v=>s.DeleteNewShortcuts=v);
+                content.Children.Add(Panel(behavior,20));
             }
             if (section==1)
             {
@@ -618,7 +664,9 @@ public sealed partial class MainForm
                 Toggle(sources,"s_store",s.SourceMsStore,v=>s.SourceMsStore=v);
                 bool choco=Choco.FindExe()!=null;
                 Toggle(sources,"s_choco",choco&&s.SourceChoco,v=>s.SourceChoco=v,choco);
-                if(!choco)sources.Children.Add(Text(T("s_choco_none"),13,false,Muted));
+                if(!choco)sources.Children.Add(Command(T("s_choco_none"),()=>SelfUpdate.OpenUrl("https://chocolatey.org/install")));
+                else if(owner._chocoStatus is {} chocoStatus) sources.Children.Add(Note(chocoStatus));
+                if(owner._wingetStatus is {} wingetStatus) sources.Children.Insert(2,Note(wingetStatus));
                 Toggle(sources,"s_web",s.SourceWeb,v=>s.SourceWeb=v);
                 Toggle(sources,"s_nv",s.SourceNvidia,v=>s.SourceNvidia=v);
                 Toggle(sources,"s_studio",s.NvidiaStudio,v=>s.NvidiaStudio=v,s.SourceNvidia);
@@ -633,10 +681,70 @@ public sealed partial class MainForm
                 content.Children.Add(Panel(alerts,20));
             }
             if(section==3) SelfPanel();
-            var all=Button(T("advanced_dsu")+"  ↗",()=>{owner.SwitchShell(false);owner.ShowView(View.Settings);});
-            all.HorizontalAlignment=W.HorizontalAlignment.Left;
-            all.ToolTip=T("classic")+" · F9";
-            content.Children.Add(all);
+            if(section==4) FilesPage();
+        }
+
+        static C.TextBlock Note(string label)
+        {
+            var text=Text(label,14,false,Muted);
+            text.TextWrapping=W.TextWrapping.Wrap;
+            text.Margin=new W.Thickness(0,0,0,8);
+            return text;
+        }
+
+        static C.Button Command(string label,Action action,bool primary=false)
+        {
+            var button=Button(label,action,primary);
+            button.Margin=new W.Thickness(0,5,9,0);
+            button.HorizontalAlignment=W.HorizontalAlignment.Left;
+            button.FontSize=14;
+            return button;
+        }
+
+        void FilesPage()
+        {
+            var settings=State.Settings;
+            var folders=Block("folder",T("set_portable"));
+            void SaveFolders()
+            {
+                settings.Save();
+                RenderRows();
+                _=State.RefreshPortableAsync();
+            }
+            foreach(var path in settings.PortableFolders)
+            {
+                var remove=Command(T("btn_remove"),()=>{
+                    if(settings.PortableFolders.Remove(path)) SaveFolders();
+                });
+                remove.IsEnabled=!Busy;
+                Field(folders,path,remove);
+            }
+            var add=Command(T("btn_add"),()=>{
+                var picker=new Microsoft.Win32.OpenFolderDialog { Title=T("set_portable") };
+                if(picker.ShowDialog()!=true || settings.PortableFolders.Contains(picker.FolderName,StringComparer.OrdinalIgnoreCase))return;
+                settings.PortableFolders.Add(picker.FolderName);
+                SaveFolders();
+            },true);
+            add.IsEnabled=!Busy;
+            folders.Children.Add(add);
+            content.Children.Add(Panel(folders,20));
+
+            var bundles=Block("doc",T("set_bundles"));
+            bundles.Children.Add(Note(T("set_bundles_hint")));
+            var commands=new C.WrapPanel { IsEnabled=!Busy };
+            commands.Children.Add(Command(T("bundle_export"),async()=>await owner.ExportBundle(),true));
+            commands.Children.Add(Command(T("bundle_import"),async()=>await owner.ImportBundle()));
+            bundles.Children.Add(commands);
+            content.Children.Add(Panel(bundles,20));
+
+            var data=Block("folder",T("sc_data"));
+            data.Children.Add(Note(T("sd_hint")));
+            data.Children.Add(Panel(Note(Settings.DataDir)));
+            var actions=new C.WrapPanel();
+            actions.Children.Add(Command(T("sd_open"),owner.OpenDataFolder,true));
+            actions.Children.Add(Command(T("sd_copy"),owner.CopyDataPath));
+            data.Children.Add(actions);
+            content.Children.Add(Panel(data,20));
         }
         bool checkingSelf;
         void SelfPanel()

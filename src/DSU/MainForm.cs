@@ -2269,19 +2269,8 @@ public sealed partial class MainForm : Form
             Padding = new Padding(W(10), W(8), W(10), W(8)),
         }, 10);
         var dRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.P.Panel };
-        dRow.Controls.Add(Btn(Loc.T("sd_open"), () =>
-        {
-            try
-            {
-                Directory.CreateDirectory(Settings.DataDir);
-                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Settings.DataDir + "\"") { UseShellExecute = false });
-            }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        }, first: true));
-        dRow.Controls.Add(Btn(Loc.T("sd_copy"), () =>
-        {
-            try { Clipboard.SetText(Settings.DataDir); } catch { }
-        }));
+        dRow.Controls.Add(Btn(Loc.T("sd_open"), OpenDataFolder, first: true));
+        dRow.Controls.Add(Btn(Loc.T("sd_copy"), CopyDataPath));
         data.Add(dRow, 10);
 
         page.Left.AddRange(new[] { look, chk, self, bun });
@@ -2388,6 +2377,22 @@ public sealed partial class MainForm : Form
         {
             MessageBox.Show(this, ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    void OpenDataFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(Settings.DataDir);
+            Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute=false, ArgumentList={ Settings.DataDir } });
+        }
+        catch (Exception ex) { MessageBox.Show(this,ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+    }
+
+    void CopyDataPath()
+    {
+        try { Clipboard.SetText(Settings.DataDir); }
+        catch (Exception ex) { MessageBox.Show(this,ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
     }
 
     async Task ExportBundle()

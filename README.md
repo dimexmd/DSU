@@ -2,7 +2,7 @@
 
 ## 2.0 preview
 
-The WPF front end uses DSU’s own icons and the existing update engine. Press F9 to switch between WPF and classic mode. Right-click a program or use the dots to open its actions. Settings includes source switches, scheduling, language and notifications. All settings opens classic mode. Start with `--classic` to bypass WPF for this session. Theme changes take effect after restart. Download the Full x64 build for a self-contained installation.
+The WPF front end uses DSU’s own icons and the existing update engine. Press F9 to switch between WPF and classic mode. Right-click a program or use the dots to open its actions. Settings includes source switches, scheduling, language and notifications. All settings stay in WPF. General includes menu color, close behavior and shortcut cleanup. Files and data manages portable folders, bundle export/import and data location. Start with `--classic` to bypass WPF for this session. Theme changes take effect after restart. Download the Full x64 build for a self-contained installation.
 
 Portable Windows app that finds installed programs and keeps them up to date.
 
