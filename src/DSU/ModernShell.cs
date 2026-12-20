@@ -76,6 +76,7 @@ public sealed partial class MainForm
                 if (view == View.Settings) shell.VerifySettings(theme);
             }
             shell.VerifyCancellation(theme);
+            shell.CheckPrograms(new() { form._rows.Single(r=>r.Name=="7-Zip") },theme);
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
             form.AllowClose();
@@ -396,7 +397,7 @@ public sealed partial class MainForm
                         Dock(line, Text(j.Time.ToString("HH:mm")+"    "), C.Dock.Left);
                         Dock(line, Text(j.Method+"    "+T(j.Ok?"res_ok":"res_fail"),13,true,j.Ok?Green:Red), C.Dock.Right);
                         line.Children.Add(Text(j.Name+"    "+j.From+" → "+j.To));
-                        stack.Children.Add(Row(line,()=>MessageBox.Show(owner,
+                        stack.Children.Add(Row(line,()=>Prompt(
                             (j.What.Length>0?F(j.What,j.Arg):"")+"\n"+j.Detail,j.Name)));
                     }
                 }
@@ -533,6 +534,8 @@ public sealed partial class MainForm
             if (owner.Checkable(r) && !Busy) Add(Button(T("menu_update"),async ()=>await owner.UpdateItems(new(){r.Item!}),true));
             if (r.HasStoreLink) Add(Button(T("menu_store"),()=>SelfUpdate.OpenUrl(r.StoreUrl)));
             if (r.Website is {} url) Add(Button(T("menu_site"),()=>SelfUpdate.OpenUrl(url)));
+            if(!Busy && r.App?.IsWingetSource!=true && (r.Item!=null || r.App?.SupportEnded!=true))
+                Add(Button(T("menu_check_one"),async ()=>await owner.CheckOne(r)));
             Add(Button(T("more_dsu"),async ()=>await owner.OpenCard(r)));
             drawer.Child = new C.ScrollViewer { Content = stack, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto };
             drawer.Visibility = W.Visibility.Visible;

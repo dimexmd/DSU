@@ -299,6 +299,7 @@ public sealed partial class MainForm : Form
 
     string AskCloseAction()
     {
+        if (_modern != null) return _modern.ExitPrompt();
         var exit = new TaskDialogButton(Loc.T("close_exit"));
         var cancel = new TaskDialogButton(Loc.T("close_cancel"));
         var remember = new TaskDialogVerificationCheckBox(Loc.T("close_remember"));
@@ -1176,6 +1177,7 @@ public sealed partial class MainForm : Form
     /// <summary>"Проверить обновление" for one program; the answer shows in the bottom panel.</summary>
     Task CheckOne(ProgramRow r)
     {
+        if (_modern != null) { _modern.CheckPrograms(new() { r }); return Task.CompletedTask; }
         using var dlg = new CheckDialog(r.Name, Loc.F("one_checking", r.Name), async _ => await _state.CheckOneAsync(r), marks: true);
         dlg.ShowDialog(this);
         return Task.CompletedTask;
@@ -1714,7 +1716,7 @@ public sealed partial class MainForm : Form
 
     bool? AskClose(List<string> apps)
     {
-        var r = MessageBox.Show(this, Loc.F("ask_close", string.Join("\n", apps.Select(a => "• " + a))),
+        var r = Prompt(Loc.F("ask_close", string.Join("\n", apps.Select(a => "• " + a))),
             Loc.T("ask_close_title"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
         return r switch { DialogResult.Yes => true, DialogResult.No => false, _ => null };
     }
@@ -1724,7 +1726,7 @@ public sealed partial class MainForm : Form
     {
         if (_list.SelectedItems.Count != 1 || _list.SelectedItems[0].Tag is not JournalEntry { Detail.Length: > 0 } j) return;
         var what = j.What.Length > 0 ? Loc.F(j.What, j.Arg) : "";
-        MessageBox.Show(this, what + "\r\n\r\n" + j.Detail, j.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        Prompt(what + "\r\n\r\n" + j.Detail, j.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     ProgramRow? _modernMenuRow;
@@ -1770,10 +1772,17 @@ public sealed partial class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
                 {
                     var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();
-                    using var dlg = new OptionsDialog(fi.Name, cur);
-                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                    if (dlg.Result.IsDefault) _state.Settings.PackageOptions.Remove(fi.Id);
-                    else _state.Settings.PackageOptions[fi.Id] = dlg.Result;
+                    PackageOptions? options;
+                    if (_modern != null) options = _modern.Options(fi.Name, cur);
+                    else
+                    {
+                        using var dlg = new OptionsDialog(fi.Name, cur);
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        options = dlg.Result;
+                    }
+                    if (options == null) return;
+                    if (options.IsDefault) _state.Settings.PackageOptions.Remove(fi.Id);
+                    else _state.Settings.PackageOptions[fi.Id] = options;
                     _state.Settings.Save();
                     RefreshList();
                 });
@@ -1794,10 +1803,19 @@ public sealed partial class MainForm : Form
                 bool has = _state.Settings.CustomSources.TryGetValue(app.Name, out var curSrc);
                 _menu.Items.Add(Loc.T(has ? "menu_source_edit" : "menu_source"), null, async (_, _) =>
                 {
-                    using var dlg = new SourceDialog(app, curSrc);
-                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    CustomSource? source;
+                    if (_modern != null)
+                    {
+                        if (!_modern.EditSource(app, curSrc, out source)) return;
+                    }
+                    else
+                    {
+                        using var dlg = new SourceDialog(app, curSrc);
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        source = dlg.Removed ? null : dlg.Result;
+                    }
                     UseWaitCursor = true;
-                    try { await _state.SetCustomSource(app, dlg.Removed ? null : dlg.Result); }
+                    try { await _state.SetCustomSource(app, source); }
                     finally { UseWaitCursor = false; }
                 }).Enabled = !busy;
             }
@@ -1811,7 +1829,7 @@ public sealed partial class MainForm : Form
         if (rowsSel.Count == 1 && _state.ChocoInstallId(first) is { } chocoId)
             _menu.Items.Add(Loc.F("menu_choco_install", first.Available), null, async (_, _) =>
             {
-                var ask = MessageBox.Show(this, Loc.F("choco_install_ask", first.Name, chocoId, first.Available), Loc.T("app_title"),
+                var ask = Prompt(Loc.F("choco_install_ask", first.Name, chocoId, first.Available), Loc.T("app_title"),
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (ask == DialogResult.Yes) await _state.InstallViaChocoAsync(first, chocoId, AskClose);
             }).Enabled = !busy;
@@ -1866,7 +1884,7 @@ public sealed partial class MainForm : Form
         else try { url = await Winget.ReleaseNotesUrlAsync(it.Id); } catch { }
         finally { UseWaitCursor = false; }
         if (url != null) SelfUpdate.OpenUrl(url);
-        else MessageBox.Show(this, Loc.F("notes_none", it.Name), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        else Prompt(Loc.F("notes_none", it.Name), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     /// <summary>Runs the program's own uninstaller, then refreshes the list.</summary>
@@ -1897,6 +1915,11 @@ public sealed partial class MainForm : Form
             }
             history = sb + "\r\n";
         }
+        if (_modern != null)
+        {
+            if (_modern.Card(r, history, can) && r.Item != null) await UpdateItems(new() { r.Item });
+            return;
+        }
         using var card = new ProgramCard(r, img, status, can, history);
         card.ShowDialog(this);
         if (card.UpdateRequested && r.Item != null) await UpdateItems(new List<UpdateItem> { r.Item });
@@ -1905,7 +1928,7 @@ public sealed partial class MainForm : Form
     /// <summary>Uninstalls several selected programs one after another.</summary>
     async Task UninstallMany(List<InstalledApp> apps)
     {
-        var r = MessageBox.Show(this, Loc.F("uninstall_many_ask", apps.Count, string.Join("\n", apps.Take(15).Select(a => "• " + a.Name))),
+        var r = Prompt(Loc.F("uninstall_many_ask", apps.Count, string.Join("\n", apps.Take(15).Select(a => "• " + a.Name))),
             Loc.T("app_title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (r != DialogResult.Yes) return;
         foreach (var app in apps)
@@ -1924,6 +1947,7 @@ public sealed partial class MainForm : Form
     /// <summary>"Проверить обновление" for several selected programs, one by one.</summary>
     Task CheckMany(List<ProgramRow> rows)
     {
+        if (_modern != null) { _modern.CheckPrograms(rows); RefreshAll(); return Task.CompletedTask; }
         using var dlg = new CheckDialog(Loc.T("app_title"), Loc.F("one_checking", rows[0].Name), async report =>
         {
             int found = 0;
@@ -1942,14 +1966,14 @@ public sealed partial class MainForm : Form
 
     async Task UninstallApp(InstalledApp app)
     {
-        var r = MessageBox.Show(this, Loc.F("uninstall_ask", app.Name), Loc.T("app_title"),
+        var r = Prompt(Loc.F("uninstall_ask", app.Name), Loc.T("app_title"),
             MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (r != DialogResult.Yes) return;
         System.Diagnostics.Process? p;
         try { p = Uninstaller.Start(app); }
         catch (Exception ex)
         {
-            MessageBox.Show(this, Loc.F("uninstall_fail", app.Name, ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Prompt(Loc.F("uninstall_fail", app.Name, ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         if (p == null) return;
@@ -1974,13 +1998,19 @@ public sealed partial class MainForm : Form
 
         if (found.Count == 0)
         {
-            MessageBox.Show(this, Loc.F("map_none", query), Loc.T("map_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Prompt(Loc.F("map_none", query), Loc.T("map_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        using var dlg = new MapDialog(app, found);
-        if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedId != null)
+        string? selected;
+        if (_modern != null) selected = _modern.Map(app, found);
+        else
         {
-            _state.SetMapping(app, dlg.SelectedId);
+            using var dlg = new MapDialog(app, found);
+            selected = dlg.ShowDialog(this) == DialogResult.OK ? dlg.SelectedId : null;
+        }
+        if (selected != null)
+        {
+            _state.SetMapping(app, selected);
             await _tray.RunCheck();
         }
     }
@@ -2024,7 +2054,7 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, Loc.F("self_fail", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Prompt(Loc.F("self_fail", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         _selfUpdating = false;
         _modern?.RefreshPage();
@@ -2375,7 +2405,7 @@ public sealed partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Prompt(ex.Message, Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -2386,13 +2416,13 @@ public sealed partial class MainForm : Form
             Directory.CreateDirectory(Settings.DataDir);
             Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute=false, ArgumentList={ Settings.DataDir } });
         }
-        catch (Exception ex) { MessageBox.Show(this,ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+        catch (Exception ex) { Prompt(ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
     }
 
     void CopyDataPath()
     {
         try { Clipboard.SetText(Settings.DataDir); }
-        catch (Exception ex) { MessageBox.Show(this,ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+        catch (Exception ex) { Prompt(ex.Message,Loc.T("app_title"),MessageBoxButtons.OK,MessageBoxIcon.Warning); }
     }
 
     async Task ExportBundle()
@@ -2408,7 +2438,7 @@ public sealed partial class MainForm : Form
         {
             var (code, _) = await Winget.ExportAsync(dlg.FileName);
             int n = File.Exists(dlg.FileName) ? Winget.ReadBundle(dlg.FileName).Count : 0;
-            MessageBox.Show(this, n > 0 ? Loc.F("bundle_saved", n, dlg.FileName) : Loc.F("bundle_fail", code),
+            Prompt(n > 0 ? Loc.F("bundle_saved", n, dlg.FileName) : Loc.F("bundle_fail", code),
                 Loc.T("app_title"), MessageBoxButtons.OK, n > 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
         finally { UseWaitCursor = false; }
@@ -2422,7 +2452,7 @@ public sealed partial class MainForm : Form
         try { all = Winget.ReadBundle(dlg.FileName); }
         catch (Exception ex)
         {
-            MessageBox.Show(this, Loc.F("bundle_bad", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Prompt(Loc.F("bundle_bad", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         UseWaitCursor = true;
@@ -2432,19 +2462,26 @@ public sealed partial class MainForm : Form
         var missing = all.Where(p => !have.Contains(p.id)).ToList();
         if (missing.Count == 0)
         {
-            MessageBox.Show(this, Loc.T("bundle_all_here"), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Prompt(Loc.T("bundle_all_here"), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        using var pick = new BundleDialog(missing, all.Count - missing.Count);
-        if (pick.ShowDialog(this) != DialogResult.OK || pick.Selected.Count == 0) return;
+        List<(string id, string source)> selected;
+        if (_modern != null) selected = _modern.Bundle(missing, all.Count - missing.Count);
+        else
+        {
+            using var pick = new BundleDialog(missing, all.Count - missing.Count);
+            if (pick.ShowDialog(this) != DialogResult.OK) return;
+            selected = pick.Selected;
+        }
+        if (selected.Count == 0) return;
         ShowView(View.Programs);
-        await _state.InstallFromBundleAsync(pick.Selected, AskClose);
+        await _state.InstallFromBundleAsync(selected, AskClose);
     }
 
     async Task ApplySelfUpdateAsk()
     {
         if (_state.NewDsu == null) return;
-        var r = MessageBox.Show(this, Loc.F("self_new", _state.NewDsu.Tag), Loc.T("app_title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+        var r = Prompt(Loc.F("self_new", _state.NewDsu.Tag), Loc.T("app_title"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
         if (r == DialogResult.OK) await ApplySelfUpdate();
     }
 }

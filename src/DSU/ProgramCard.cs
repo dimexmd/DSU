@@ -88,16 +88,20 @@ public sealed class ProgramCard : Form
     /// <summary>Description, homepage, license… from "winget show" (only for programs winget knows).</summary>
     async Task LoadDetails(ProgramRow r)
     {
+        var details = await ReadDetails(r);
+        if (!IsDisposed) _details.Text = _history + details;
+    }
+
+    internal static async Task<string> ReadDetails(ProgramRow r)
+    {
         string? id = r.Item?.Id;
         if (r.StorePage || r.App?.IsWingetSource == true || (r.Item == null && r.App?.SupportEnded == true))
         {
-            _details.Text = _history + (r.Status == RowStatus.WebUpdate ? Loc.T("store_availability") : "");
-            return;
+            return (r.Status == RowStatus.WebUpdate ? Loc.T("store_availability") : "");
         }
         if (r.SourceText == AppState.NvidiaSource)
         {
-            _details.Text = _history + Loc.T("nv_details");
-            return;
+            return Loc.T("nv_details");
         }
         try
         {
@@ -106,23 +110,21 @@ public sealed class ProgramCard : Form
             if (chocoId != null && Choco.FindExe() != null)
             {
                 var info = await Choco.InfoAsync(chocoId);
-                if (!IsDisposed) _details.Text = _history + (info.Length > 0 ? info : Loc.T("card_no_details"));
-                return;
+                return (info.Length > 0 ? info : Loc.T("card_no_details"));
             }
             if (id == null && r.Status == RowStatus.Latest && r.SourceText == null && r.App != null)
                 id = (await Winget.ListOneAsync(null, Classifier.SearchName(r.Name)))
                     .FirstOrDefault(x => Scanner.SameApp(x.Name, r.Name) && x.Source.Length > 0)?.Id;
             if (id == null)
             {
-                _details.Text = _history + Loc.T("card_no_details");
-                return;
+                return Loc.T("card_no_details");
             }
             var text = await Winget.ShowAsync(id);
-            if (!IsDisposed) _details.Text = _history + (text.Length > 0 ? text : Loc.T("card_no_details"));
+            return (text.Length > 0 ? text : Loc.T("card_no_details"));
         }
         catch
         {
-            if (!IsDisposed) _details.Text = _history + Loc.T("card_no_details");
+            return Loc.T("card_no_details");
         }
     }
 }

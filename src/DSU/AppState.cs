@@ -183,7 +183,7 @@ public sealed class AppState
     // ---- check one program (context menu) -----------------------------------------------------
 
     /// <summary>Checks a single program and returns a readable result; ok = false means "update found / problem".</summary>
-    public async Task<(string text, bool updateFound)> CheckOneAsync(ProgramRow r)
+    public async Task<(string text, bool updateFound)> CheckOneAsync(ProgramRow r, Action<string>? onError = null)
     {
         var name = r.Name;
         if (Checking || JobRunning) return ("", false);
@@ -266,6 +266,7 @@ public sealed class AppState
                     {
                         if (r.App != null) r.App.StoreResult = StoreCheck.Failed;
                         Raise();
+                        onError?.Invoke(Loc.T("sb_failed"));
                         return (Loc.T("sb_failed"), false);
                     }
                     list = result.Rows;
@@ -322,7 +323,9 @@ public sealed class AppState
         }
         catch (Exception ex)
         {
-            return (Loc.F("one_fail", name, ex.Message), true);
+            var error = Loc.F("one_fail", name, ex.Message);
+            onError?.Invoke(error);
+            return (error, false);
         }
     }
 

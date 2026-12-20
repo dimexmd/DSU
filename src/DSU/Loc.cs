@@ -147,6 +147,8 @@ public static class Loc
         ["menu_check_one"] = ("Check for updates", "Проверить обновление", "Verifică actualizarea"),
         ["one_checking"] = ("Checking “{0}”…", "Проверяю «{0}»…", "Verific „{0}”…"),
         ["one_update"] = ("{0}: version {1} available", "{0}: есть новая версия {1}", "{0}: există versiunea nouă {1}"),
+        ["answer_yes"] = ("Yes", "Да", "Da"),
+        ["answer_no"] = ("No", "Нет", "Nu"),
         ["one_latest"] = ("{0}: up to date", "{0}: у вас последняя версия", "{0}: aveți ultima versiune"),
         ["one_unknown"] = ("{0}: not recognized by winget or Chocolatey", "{0}: ни winget, ни Chocolatey не знают эту программу", "{0}: nici winget, nici Chocolatey nu cunosc acest program"),
         ["one_other"] = ("{0}: checked", "{0}: проверено", "{0}: verificat"),
