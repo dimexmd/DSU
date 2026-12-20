@@ -1,5 +1,9 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0 preview
+
+The WPF front end uses WPF UI symbols and the existing Windows update engine. Press F9 to switch between WPF and classic mode. Use classic mode for advanced commands and source settings. Start with `--classic` to bypass WPF for this session. Theme changes take effect after restart. Download the Full x64 build for a self-contained installation.
+
 Portable Windows app that finds installed programs and keeps them up to date.
 
 - Finds programs in the registry (for all users and per user), Microsoft Store apps and portable programs in chosen folders.

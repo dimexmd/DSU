@@ -43,6 +43,18 @@ jobs:
           -p:EnableCompressionInSingleFile=true -p:DsuVariant=full -p:DsuBuild=${{ steps.label.outputs.build }}
           -o out/full
 
+      - name: Verify published Windows UI
+        shell: pwsh
+        run: |
+          foreach ($variant in "lite","full") {
+            $p = Start-Process "out/$variant/DSU.exe" -ArgumentList "--smoke-ui" -PassThru
+            if (!$p.WaitForExit(60000)) { $p.Kill(); throw "UI timed out" }
+            if ($p.ExitCode -ne 0) {
+              if (Test-Path ui-error.txt) { Get-Content ui-error.txt }
+              throw "UI failed for $variant"
+            }
+          }
+
       - name: Collect
         shell: pwsh
         run: |

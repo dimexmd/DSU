@@ -12,6 +12,12 @@ public static class Loc
 
     static readonly Dictionary<string, (string en, string ru, string ro)> S = new()
     {
+        ["classic"] = ("Classic view", "Классический вид", "Interfață clasică"),
+        ["advanced_dsu"] = ("All settings", "Все настройки", "Toate setările"),
+        ["group_games"] = ("Games", "Игры", "Jocuri"),
+        ["group_auto"] = ("Automatic updates", "Автообновление", "Actualizări automate"),
+        ["group_components"] = ("Components and drivers", "Компоненты и драйверы", "Componente și drivere"),
+        ["more_dsu"] = ("Details", "Подробнее", "Detalii"),
         ["app_title"] = ("DIMEX Software Updater", "DIMEX Software Updater", "DIMEX Software Updater"),
         ["card_all"] = ("All programs", "Все программы", "Toate programele"),
         ["nav_sub_programs"] = ("{0} programs", "{0} программ", "{0} programe"),

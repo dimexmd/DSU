@@ -5,6 +5,7 @@ namespace DSU;
 
 public sealed class Settings
 {
+    public bool ClassicView { get; set; }
     public string Language { get; set; } = "ru";
     /// <summary>"system" (as in Windows), "light" or "dark".</summary>
     public string Theme { get; set; } = "system";

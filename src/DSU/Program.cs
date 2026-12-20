@@ -15,6 +15,16 @@ static class Program
         if (args.Length >= 2 && args[0] == "--worker")
             return Worker.Run(args[1]);
 
+        if (args.Contains("--smoke-ui"))
+        {
+            try
+            {
+                ApplicationConfiguration.Initialize();
+                MainForm.SmokeTest();
+                return 0;
+            }
+            catch (Exception ex) { File.WriteAllText("ui-error.txt", ex.ToString()); return 1; }
+        }
         SelfUpdate.CleanupOld();
 
         bool afterUpdate = args.Contains("--after-update");

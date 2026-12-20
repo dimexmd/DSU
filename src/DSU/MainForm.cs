@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace DSU;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     enum View { Programs, Log, Settings, About }
     enum Filter { All, Updates, Latest, Unknown, Ignored, Retired, Other }
@@ -103,6 +103,10 @@ public sealed class MainForm : Form
         ShowView(View.Programs);
         _state.ProgressChanged += UpdateProgress;
         _state.StageChanged += UpdateOverlay;
+        _state.StageChanged += ModernProgress;
+        _state.ProgressChanged += ModernProgress;
+        if (!_state.Settings.ClassicView && !Environment.GetCommandLineArgs().Contains("--classic"))
+            SwitchShell(true);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -147,6 +151,8 @@ public sealed class MainForm : Form
     {
         _state.ProgressChanged -= UpdateProgress;
         _state.StageChanged -= UpdateOverlay;
+        _state.StageChanged -= ModernProgress;
+        _state.ProgressChanged -= ModernProgress;
         base.OnFormClosed(e);
     }
 
@@ -189,6 +195,13 @@ public sealed class MainForm : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         bool busy = _state.Checking || _state.JobRunning;
+        if (keyData == Keys.F9) { SwitchShell(_modern == null, true); return true; }
+        if (_modern != null)
+        {
+            if (keyData == (Keys.Control | Keys.F)) { _modern.FocusSearch(); return true; }
+            if (keyData == Keys.F5 && !busy && !_selfUpdating) { _ = _tray.RunCheck(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
         switch (keyData)
         {
             case Keys.F5:
@@ -1006,6 +1019,7 @@ public sealed class MainForm : Form
         UpdateUpdateAllButton();
 
         RefreshBanner();
+        _modern?.RefreshPage();
         if (!(_state.Checking && _view == View.Programs)) RefreshList();   // frozen under the overlay while checking
         UpdateProgress();
         UpdateOverlay();
@@ -1137,6 +1151,7 @@ public sealed class MainForm : Form
         _progLogButton.Text = Loc.T("btn_log");
         _progLogButton.Visible = true;
         _progText.Text = (failed.Count > 0 ? "✗  " : "✓  ") + text;
+        ModernProgress();
         _progText.ForeColor = failed.Count > 0 ? Red : Green;
         _progText.Height = LogicalToDeviceUnits(32);
         _progText.TextAlign = ContentAlignment.MiddleLeft;
@@ -1197,6 +1212,7 @@ public sealed class MainForm : Form
         _resultTimer = null;
         if (!_showingResult) return;
         _showingResult = false;
+        ModernProgress();
         _progBar.Visible = true;
         _progLogButton.Visible = false;
         _progText.ForeColor = ForeColor;
@@ -1848,7 +1864,11 @@ public sealed class MainForm : Form
     async Task OpenCard()
     {
         if (_view != View.Programs || SelectedRows() is not { Count: 1 } one) return;
-        var r = one[0];
+        await OpenCard(one[0]);
+    }
+
+    async Task OpenCard(ProgramRow r)
+    {
         var (status, _, _) = StatusOf(r);
         Image? img = r.IconKey != null && _state.IconsByKey.TryGetValue(r.IconKey, out var b) ? b : null;
         bool can = Checkable(r) && !_state.JobRunning && !_state.Checking;
@@ -1980,6 +2000,7 @@ public sealed class MainForm : Form
                 _progBar.Style = ProgressBarStyle.Marquee;
                 _progBar.MarqueeAnimationSpeed = 30;
             }
+            ModernProgress();
         }
         Show(0);
         try
@@ -1996,6 +2017,7 @@ public sealed class MainForm : Form
             MessageBox.Show(this, Loc.F("self_fail", ex.Message), Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         _selfUpdating = false;
+        _modern?.RefreshPage();
         _bannerButton.Enabled = true;
         UpdateProgress();
     }
