@@ -5,7 +5,7 @@ namespace DSU;
 public sealed class MainForm : Form
 {
     enum View { Programs, Log, Settings, About }
-    enum Filter { All, Updates, Latest, Unknown, Ignored, Retired }
+    enum Filter { All, Updates, Latest, Unknown, Ignored, Retired, Other }
 
     static Color Bg => Theme.P.Bg;
     static Color NavBg => Theme.P.Nav;
@@ -605,6 +605,7 @@ public sealed class MainForm : Form
             (Filter.Latest, "check", C(dk ? "#4cc38a" : "#0d7a3e"), C(dk ? "#173a2a" : "#d7f1e1"), C(dk ? "#14261f" : "#f1faf4"), C(dk ? "#1f4a35" : "#a9dcbd")),
             (Filter.Unknown, "question", C(dk ? "#5aa0ff" : "#0f62c9"), C(dk ? "#16325c" : "#dbe8fc"), C(dk ? "#132540" : "#f2f7ff"), C(dk ? "#1f4073" : "#b3cdf3")),
             (Filter.Retired, "retired", C(dk ? "#ffb566" : "#ad4b00"), C(dk ? "#50331d" : "#ffe6c7"), C(dk ? "#302319" : "#fff8ed"), C(dk ? "#855322" : "#f5bd80")),
+            (Filter.Other, "gear", C(dk ? "#c4b5fd" : "#6d45af"), C(dk ? "#392f50" : "#eee7ff"), C(dk ? "#261f34" : "#faf7ff"), C(dk ? "#574573" : "#ded2fa")),
             (Filter.Ignored, "eyeoff", C(dk ? "#8b96a8" : "#6b6f78"), C(dk ? "#232e40" : "#e9eaed"), C(dk ? "#161f2e" : "#f7f7f8"), C(dk ? "#2a3549" : "#d3d5da")),
         };
         for (int i = 0; i < defs.Length; i++)
@@ -663,6 +664,7 @@ public sealed class MainForm : Form
             await OpenCard();
         };
         _list.ColumnWidthChanged += OnColumnWidthChanged;
+        _list.ClientSizeChanged += (_, _) => FitProgramColumns();
         _list.ColumnClick += (_, e) =>
         {
             if (e.Column == _chkColumn) ToggleAllChecks();
@@ -736,13 +738,13 @@ public sealed class MainForm : Form
                 SelfUpdate.OpenUrl(storeRow.StoreUrl);
                 return;
             }
-            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate or RowStatus.SelfUpdate, Item: null, WebUrl: { } site } && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.WebUpdate, Item: null, WebUrl: { } site } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn)
             {
                 SelfUpdate.OpenUrl(site);
                 return;
             }
-            if (hit.Item?.Tag is ProgramRow { Item: { } it } && hit.SubItem != null &&
+            if (hit.Item?.Tag is ProgramRow { Status: RowStatus.Update, Item: { } it } && hit.SubItem != null &&
                 hit.Item.SubItems.IndexOf(hit.SubItem) == _btnColumn && CanUpdate(it))
                 await UpdateItems(new List<UpdateItem> { it });
         };
@@ -922,6 +924,18 @@ public sealed class MainForm : Form
         _state.Settings.ColumnWidths[_view.ToString()] =
             _list.Columns.Cast<ColumnHeader>().Select(c => (int)Math.Round(c.Width / k)).ToArray();
         _columnsDirty = true;
+        FitProgramColumns();
+    }
+
+    void FitProgramColumns()
+    {
+        if (_applyingCols || _view != View.Programs || _list.Columns.Count != 8 || _list.ClientSize.Width <= 0) return;
+        int remaining = _list.ClientSize.Width - _list.Columns.Cast<ColumnHeader>().Skip(1).Sum(c => c.Width);
+        int width = Math.Max(LogicalToDeviceUnits(140), remaining);
+        if (_list.Columns[0].Width == width) return;
+        _applyingCols = true;
+        try { _list.Columns[0].Width = width; }
+        finally { _applyingCols = false; }
     }
 
     bool _columnsDirty;
@@ -935,9 +949,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         _rows = _state.BuildRows();
-        int upd = _rows.Count(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate);
-        int unk = _rows.Count(r => r.Status == RowStatus.Unknown);
-        int ign = _rows.Count(r => r.Status == RowStatus.Ignored);
+        int upd = _rows.Count(r => Category(r) == Filter.Updates);
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
         SetNav(View.About, "nav_about", null);
@@ -946,23 +958,23 @@ public sealed class MainForm : Form
         var q = _search.Text.Trim();
         bool searching = q.Length > 0;
         bool M(ProgramRow r) => r.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase);
-        string N(int total, Func<ProgramRow, bool> inTab) =>
-            searching ? $"{_rows.Count(r => inTab(r) && M(r))}/{total}" : total.ToString();
-        int latest = _rows.Count(r => r.Status == RowStatus.Latest);
-        void Card(Filter f, int total, Func<ProgramRow, bool> inTab, string key)
+        void Card(Filter f, string key)
         {
             var c = _cards[f];
-            c.Number = N(total, inTab);
+            var rows = RowsFor(f);
+            int total = rows.Count();
+            c.Number = searching ? $"{rows.Count(M)}/{total}" : total.ToString();
             c.Caption = Loc.T(key);
             c.Active = _filter == f;
             c.Invalidate();
         }
-        Card(Filter.All, _rows.Count - ign, r => r.Status != RowStatus.Ignored, "card_all");
-        Card(Filter.Updates, upd, r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate, "card_updates");
-        Card(Filter.Latest, latest, r => r.Status == RowStatus.Latest, "card_latest");
-        Card(Filter.Unknown, unk, r => r.Status == RowStatus.Unknown, "card_unknown");
-        Card(Filter.Retired, _rows.Count(r => r.Unsupported), r => r.Unsupported, "card_retired");
-        Card(Filter.Ignored, ign, r => r.Status == RowStatus.Ignored, "card_ignored");
+        Card(Filter.All, "card_all");
+        Card(Filter.Updates, "card_updates");
+        Card(Filter.Latest, "card_latest");
+        Card(Filter.Unknown, "card_unknown");
+        Card(Filter.Retired, "card_retired");
+        Card(Filter.Other, "card_other");
+        Card(Filter.Ignored, "card_ignored");
 
         int catalogOnly = _rows.Count(r => r.StorePage && r.Status == RowStatus.WebUpdate);
         _title.Text = _view switch
@@ -1029,18 +1041,23 @@ public sealed class MainForm : Form
         _state.Settings.Save();
     }
 
+    static Filter Category(ProgramRow row) => row.Status switch
+    {
+        RowStatus.Update or RowStatus.WebUpdate => Filter.Updates,
+        RowStatus.Latest => Filter.Latest,
+        RowStatus.Unknown => Filter.Unknown,
+        RowStatus.Ignored => Filter.Ignored,
+        _ when row.Unsupported => Filter.Retired,
+        _ => Filter.Other,
+    };
+
+    IEnumerable<ProgramRow> RowsFor(Filter filter) =>
+        filter == Filter.All ? _rows : _rows.Where(r => Category(r) == filter);
+
     void ShowStatusFilter()
     {
         var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
-        IEnumerable<ProgramRow> tab = _filter switch
-        {
-            Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
-            Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
-            Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
-            Filter.Retired => _rows.Where(r => r.Unsupported),
-            Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
-            _ => _rows.Where(r => r.Status != RowStatus.Ignored),
-        };
+        IEnumerable<ProgramRow> tab = RowsFor(_filter);
         var counts = tab.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
         foreach (var (st, key) in StatusChoices)
         {
@@ -1225,7 +1242,7 @@ public sealed class MainForm : Form
         if (_state.Settings.LastCheck is not { } t) return Loc.T("sub_never");
         var line = Loc.F("sub_checked_at", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
         if (_state.LastCheckDuration is { } d) line += $" ({(int)d.TotalMinutes:00}:{d.Seconds:00})";
-        line += " · " + Loc.F("sub_programs", _state.Apps.Count);
+        line += " · " + Loc.F("sub_programs", _rows.Count);
         if (_state.Settings.AutoCheck && _state.NextCheck is { } n)
             line += " · " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
         return line;
@@ -1236,7 +1253,7 @@ public sealed class MainForm : Form
         var b = _navButtons[v];
         var sub = v switch
         {
-            View.Programs => Loc.F("nav_sub_programs", _state.Apps.Count),
+            View.Programs => Loc.F("nav_sub_programs", _rows.Count),
             View.Log => Loc.T("nav_sub_log"),
             View.Settings => Loc.T("nav_sub_settings"),
             _ => Loc.F("nav_sub_about", SelfUpdate.DisplayVersion),
@@ -1284,15 +1301,7 @@ public sealed class MainForm : Form
         switch (_view)
         {
             case View.Programs:
-                IEnumerable<ProgramRow> list = _filter switch
-                {
-                    Filter.Updates => _rows.Where(r => r.Status is RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate),
-                    Filter.Latest => _rows.Where(r => r.Status == RowStatus.Latest),
-                    Filter.Unknown => _rows.Where(r => r.Status == RowStatus.Unknown),
-                    Filter.Retired => _rows.Where(r => r.Unsupported),
-                    Filter.Ignored => _rows.Where(r => r.Status == RowStatus.Ignored),
-                    _ => _rows.Where(r => r.Status != RowStatus.Ignored),
-                };
+                IEnumerable<ProgramRow> list = RowsFor(_filter);
                 // the status filter works only on the "Все" tab
                 bool statusFilter = _filter == Filter.All;
                 foreach (var pr in list.Where(x => Match(x.Name) && !(statusFilter && _hiddenStatuses.Contains(StatusGroup(x))))
@@ -1341,6 +1350,7 @@ public sealed class MainForm : Form
         foreach (ListViewItem r in _list.Items)
             if (selected.Contains(KeyOf(r.Tag))) r.Selected = true;
         _list.EndUpdate();
+        FitProgramColumns();
         bool nothing = _view == View.Programs && _list.Items.Count == 0 && _search.Text.Trim().Length > 0;
         if (nothing)
         {
@@ -1464,7 +1474,7 @@ public sealed class MainForm : Form
     int _btnColumn = -1;
 
     bool CanUpdate(UpdateItem it) =>
-        !it.Ignored && it.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating && !_state.JobRunning && !_state.Checking;
+        _state.IsActionable(it) && !_state.JobRunning && !_state.Checking;
 
     // ---- checkboxes: choose which updates "Обновить выбранные" installs --------------------
 
@@ -1472,10 +1482,9 @@ public sealed class MainForm : Form
     /// <summary>Updates the user unticked (new ones are ticked by default).</summary>
     readonly HashSet<string> _unchecked = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Programs that update themselves get no box: "Обновить все" leaves them alone, the row button still updates one.</summary>
+    /// <summary>Programs that update themselves get no box: "Обновить все" leaves them alone.</summary>
     bool Checkable(ProgramRow r) =>
-        r.Status == RowStatus.Update && r.Item is { Ignored: false } it && it.State is UpdState.Available or UpdState.Failed &&
-        !_state.IsSelfUpdating(it.Id, it.Name);
+        r.Status == RowStatus.Update && r.Item is { } it && _state.IsActionable(it);
 
     IEnumerable<UpdateItem> Chosen() => _state.Actionable.Where(i => !_unchecked.Contains(i.Id));
 
@@ -1591,9 +1600,9 @@ public sealed class MainForm : Form
         UpdateItem? it = null;
         if (e.ColumnIndex == _btnColumn && e.Item?.Tag is ProgramRow pr2)
         {
-            if (pr2.Status == RowStatus.Update || (pr2.Status == RowStatus.SelfUpdate && pr2.Item != null)) it = pr2.Item;
+            if (pr2.Status == RowStatus.Update) it = pr2.Item;
             else if (pr2.ShowStoreButton) webUrl = pr2.StoreUrl;
-            else if (pr2.Status == RowStatus.WebUpdate || (pr2.Status == RowStatus.SelfUpdate && pr2.Item == null)) webUrl = pr2.WebUrl;
+            else if (pr2.Status == RowStatus.WebUpdate) webUrl = pr2.WebUrl;
         }
         if (it == null && webUrl == null)
         {
@@ -1659,7 +1668,7 @@ public sealed class MainForm : Form
 
     async Task UpdateItems(List<UpdateItem> items)
     {
-        items = items.Where(i => !i.Ignored && i.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating).ToList();
+        items = items.Intersect(_state.Actionable).ToList();
         if (items.Count == 0) return;
         await _state.StartUpdatesAsync(items, AskClose);
     }
@@ -1700,7 +1709,7 @@ public sealed class MainForm : Form
         if (first.Item is { } fi)
         {
             var items = rowsSel.Where(r => r.Item != null).Select(r => r.Item!).ToList();
-            if (first.Status is RowStatus.Update or RowStatus.SelfUpdate)
+            if (first.Status == RowStatus.Update)
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });

@@ -69,6 +69,7 @@ public static class Loc
         ["card_latest"] = ("Up to date", "Последняя версия", "Ultima versiune"),
         ["card_unknown"] = ("Unrecognized", "Не опознаны", "Neidentificate"),
         ["mail_calendar"] = ("Mail and Calendar", "Почта и Календарь", "Mail și Calendar"),
+        ["card_other"] = ("Other", "Прочие", "Altele"),
         ["card_retired"] = ("Unsupported", "Не поддерживаются", "Fără suport"),
         ["sub_retired"] = ("The publisher has ended support for these programs.", "Разработчики прекратили поддержку этих программ.", "Dezvoltatorii nu mai oferă asistență pentru aceste programe."),
         ["card_ignored"] = ("Ignored", "Игнорируются", "Ignorate"),

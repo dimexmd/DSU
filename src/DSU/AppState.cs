@@ -64,8 +64,10 @@ public sealed class AppState
 
     void Raise() => Changed?.Invoke();
 
-    public IEnumerable<UpdateItem> Actionable =>
-        Items.Where(i => !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed && !IsSelfUpdating(i.Id, i.Name));
+    public bool IsActionable(UpdateItem i) =>
+        !i.Ignored && !i.Skipped && i.State is UpdState.Available or UpdState.Failed && !IsSelfUpdating(i.Id, i.Name);
+
+    public IEnumerable<UpdateItem> Actionable => Items.Where(IsActionable);
 
     // ---- self-updating / ignore ---------------------------------------------------------
 
@@ -297,7 +299,8 @@ public sealed class AppState
             var now = BuildRows().FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             return now?.Status switch
             {
-                RowStatus.Update or RowStatus.WebUpdate or RowStatus.SelfUpdate => (Loc.F("one_update", name, now.Available), true),
+                RowStatus.SelfUpdate => ($"{name} — {Loc.T("rs_self_new")} ({now.Available})", false),
+                RowStatus.Update or RowStatus.WebUpdate => (Loc.F("one_update", name, now.Available), true),
                 RowStatus.Latest => (Loc.F("one_latest", name), false),
                 RowStatus.Unknown => (Loc.F("one_unknown", name), false),
                 _ => (Loc.F("one_other", name), false),
