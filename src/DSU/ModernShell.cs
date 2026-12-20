@@ -1,7 +1,7 @@
 using W = System.Windows;
 using C = System.Windows.Controls;
 using M = System.Windows.Media;
-using UI = Wpf.Ui.Controls;
+
 using Host = System.Windows.Forms.Integration.ElementHost;
 using static DSU.Loc;
 
@@ -46,6 +46,7 @@ public sealed partial class MainForm
             BuildSettings();
             ShowView(View.Programs);
         }
+        Theme.Caption(this, Theme.Nav(modern ? "light" : _state.Settings.NavColor));
         if (save)
         {
             _state.Settings.ClassicView = !modern;
@@ -61,7 +62,9 @@ public sealed partial class MainForm
             var state = new AppState();
             state.Settings.ClassicView = false;
             state.Apps.Add(new InstalledApp { Name = "Claude", Publisher = "Anthropic", Version = "1" });
+            state.Apps.Add(new InstalledApp { Name = "7-Zip", Version = "26.06", Recognized = true });
             using var form = new MainForm(state, null!, SystemIcons.Application);
+            form.Size = new Size(1536,864);
             form.Show();
             var shell = form._modern!;
             foreach (var view in new[] { View.Log, View.Settings, View.About, View.Programs })
@@ -69,6 +72,7 @@ public sealed partial class MainForm
                 shell.Navigate(view);
                 shell.Root.UpdateLayout();
                 Application.DoEvents();
+                shell.VerifyLayout(theme, view);
             }
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
@@ -99,7 +103,52 @@ public sealed partial class MainForm
         static readonly Filter[] Categories = { Filter.All, Filter.Updates, Filter.Latest, Filter.Unknown, Filter.Retired, Filter.Other, Filter.Ignored };
         static readonly string[] Keys = { "card_all","card_updates","card_latest","card_unknown","card_retired","card_other","card_ignored" };
         static readonly string[] Pages = { "nav_programs","nav_log","nav_settings","nav_about" };
-        static readonly UI.SymbolRegular[] Symbols = { UI.SymbolRegular.Grid24, UI.SymbolRegular.History24, UI.SymbolRegular.Settings24, UI.SymbolRegular.Info24 };
+        static readonly string[] Symbols = { "grid","clock","gear","info" };
+        static readonly string[] Badges = { "grid","down","check","question","retired","gear","eyeoff" };
+        readonly C.TextBlock[] counts = new C.TextBlock[7];
+        readonly C.Grid find = new();
+        readonly C.TextBlock hint = Text(T("search"),13,false,Muted);
+        readonly M.ImageSource eagle;
+
+        static C.Image Glyph(string key, Color ink, int size = 20)
+        {
+            using var stream = new MemoryStream();
+            Theme.Icon(key, size*2, ink).Save(stream,System.Drawing.Imaging.ImageFormat.Png);
+            stream.Position=0;
+            return new C.Image { Source=BitmapSource(stream),Width=size,Height=size,VerticalAlignment=W.VerticalAlignment.Center };
+        }
+
+        static C.StackPanel Caption(string key, string label, Color ink, double size=15)
+        {
+            var line = new C.StackPanel { Orientation=C.Orientation.Horizontal };
+            var glyph=Glyph(key,ink);
+            glyph.Margin=new W.Thickness(0,0,10,0);
+            line.Children.Add(glyph);
+            line.Children.Add(Text(label,size,true,ink));
+            return line;
+        }
+
+        public void VerifyLayout(string theme, View view)
+        {
+            if (Root.ActualWidth < 500 || Root.ActualHeight < 300) throw new InvalidOperationException("Empty WPF host");
+            if (view==View.Programs)
+            {
+                double top=nav.TranslatePoint(new W.Point(),Root).Y;
+                double bottom=tiles.TranslatePoint(new W.Point(0,tiles.ActualHeight),Root).Y;
+                if (Math.Abs(top-bottom)>1 || tiles.Children.Count!=7 || !hint.IsVisible)
+                    throw new InvalidOperationException("Dashboard layout failed");
+                var latest=owner._rows.Single(r=>r.Name=="7-Zip");
+                if (Available(latest)!="26.06" || Source(latest)!="winget") throw new InvalidOperationException("Missing catalog data");
+            }
+            var frame=new M.Imaging.RenderTargetBitmap((int)Root.ActualWidth,(int)Root.ActualHeight,96,96,M.PixelFormats.Pbgra32);
+            frame.Render(Root);
+            if (view==View.Log || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
+            Directory.CreateDirectory("ui-check");
+            using var file=File.Create($"ui-check/{theme}-{view}.png");
+            var png=new M.Imaging.PngBitmapEncoder();
+            png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
+            png.Save(file);
+        }
         static M.SolidColorBrush Paint(Color c) => new(M.Color.FromRgb(c.R,c.G,c.B));
         static M.Brush Blue => Paint(Color.FromArgb(9,108,232));
         static C.TextBlock Text(string s, double size = 14, bool bold = false, Color? color = null) => new()
@@ -143,14 +192,15 @@ public sealed partial class MainForm
             Root.UseLayoutRounding = true;
             Root.Background = Paint(Bg);
             Root.Children.Add(layout);
-            var side = new C.DockPanel { Width = 178, Background = Paint(Theme.P.Panel) };
+            var side = new C.DockPanel { Width = 206, Background = Paint(Theme.P.Panel) };
             Dock(layout,side,C.Dock.Left);
             layout.Children.Add(new C.Border { Padding = new W.Thickness(15,0,15,8), Child = Body() });
             const int headerHeight = 68, tileHeight = 84;
             var logo = new C.StackPanel { Height = headerHeight + tileHeight, Orientation = C.Orientation.Horizontal };
             using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("dimex-logo.png")!;
-            logo.Children.Add(new C.Image { Source = BitmapSource(stream), Width = 45, Height = 45, Margin = new W.Thickness(10,18,8,0), VerticalAlignment = W.VerticalAlignment.Top });
-            var brand = Text("DIMEX\nSoftware Updater",13,true);
+            eagle = BitmapSource(stream);
+            logo.Children.Add(new C.Image { Source = eagle, Width = 54, Height = 54, Margin = new W.Thickness(10,18,8,0), VerticalAlignment = W.VerticalAlignment.Top });
+            var brand = Text("DIMEX\nSoftware Updater",15,true);
             brand.VerticalAlignment = W.VerticalAlignment.Top;
             brand.Margin = new W.Thickness(0,21,0,0);
             logo.Children.Add(brand);
@@ -166,7 +216,20 @@ public sealed partial class MainForm
             search.Foreground = Paint(Theme.P.Text);
             search.BorderBrush = Paint(Theme.P.Border);
             search.ToolTip = T("search");
-            search.TextChanged += (_,_) => { scroll.ScrollToTop(); RenderRows(); };
+            search.BorderThickness = new W.Thickness(0);
+            search.Padding = new W.Thickness(32,8,8,8);
+            find.VerticalAlignment=W.VerticalAlignment.Center;
+            find.Margin=new W.Thickness(8,0,12,0);
+            find.Children.Add(new C.Border { Child=search,Background=Paint(Theme.P.Panel),BorderBrush=Paint(Theme.P.Border),BorderThickness=new W.Thickness(1),CornerRadius=new W.CornerRadius(7),Padding=new W.Thickness(3) });
+            var lens=Glyph("search",Muted,17);
+            lens.HorizontalAlignment=W.HorizontalAlignment.Left;
+            lens.Margin=new W.Thickness(10,0,0,0);
+            lens.IsHitTestVisible=false;
+            find.Children.Add(lens);
+            hint.Margin=new W.Thickness(36,0,4,0);
+            hint.IsHitTestVisible=false;
+            find.Children.Add(hint);
+            search.TextChanged += (_,_) => { drawer.Visibility=W.Visibility.Collapsed; hint.Visibility=search.Text.Length==0?W.Visibility.Visible:W.Visibility.Collapsed; scroll.ScrollToTop(); RefreshTiles(); RenderRows(); };
             Root.Children.Add(drawer);
             drawer.Background = Paint(Theme.P.Panel);
             drawer.BorderBrush = Paint(Theme.P.Border);
@@ -206,14 +269,14 @@ public sealed partial class MainForm
             drawer.Visibility = W.Visibility.Collapsed;
             nav.Children.Clear();
             header.Children.Clear();
+            hint.Text=T("search");
+            search.ToolTip=hint.Text;
             notices.Children.Clear();
             tiles.Children.Clear();
             foreach (var v in Enum.GetValues<View>())
             {
-                var line = new C.StackPanel { Orientation = C.Orientation.Horizontal };
                 var ink = v == page ? Color.White : Theme.P.Text;
-                line.Children.Add(new UI.SymbolIcon { Symbol = Symbols[(int)v], FontSize = 19, Foreground = Paint(ink), Margin = new W.Thickness(0,0,10,0) });
-                line.Children.Add(Text(T(Pages[(int)v]),14,true,ink));
+                var line = Caption(Symbols[(int)v],T(Pages[(int)v]),ink);
                 var btn = Button(line,()=>Navigate(v),v==page);
                 btn.HorizontalContentAlignment = W.HorizontalAlignment.Left;
                 btn.Margin = new W.Thickness(7,0,7,5);
@@ -224,33 +287,47 @@ public sealed partial class MainForm
             tiles.Visibility = page == View.Programs ? W.Visibility.Visible : W.Visibility.Collapsed;
             if (page == View.Programs)
             {
-                var check = Button("↻  "+T("btn_check_short"),async ()=>await owner._tray.RunCheck(),true);
+                var check = Button(Caption("refresh",T("btn_check_short"),Color.White),async ()=>await owner._tray.RunCheck(),true);
                 check.IsEnabled = !Busy;
                 check.VerticalAlignment = W.VerticalAlignment.Center;
                 Dock(header,check,C.Dock.Right);
-                search.Margin = new W.Thickness(8,0,8,0);
-                search.VerticalAlignment = W.VerticalAlignment.Center;
-                Dock(header,search,C.Dock.Right);
+                Dock(header,find,C.Dock.Right);
                 Color[] colors = { Theme.P.Text, Red, Green, Accent, Orange, Theme.IsDark ? Color.Plum : Color.SlateBlue, Muted };
                 for (int i=0;i<Categories.Length;i++)
                 {
                     var f = Categories[i];
                     var stack = new C.StackPanel();
-                    var count = Text(owner.RowsFor(f).Count().ToString(),21,true,colors[i]);
+                    var group=owner.RowsFor(f);
+                    var number=group.Count().ToString();
+                    if (search.Text.Trim().Length>0) number=group.Count(Matches)+"/"+number;
+                    var count = counts[i] = Text(number,22,true,colors[i]);
                     count.TextAlignment = W.TextAlignment.Center;
                     stack.Children.Add(count);
-                    var label = Text(T(Keys[i]),12);
+                    var label = Text(T(Keys[i]),13);
                     label.TextWrapping = W.TextWrapping.Wrap;
                     label.TextAlignment = W.TextAlignment.Center;
                     stack.Children.Add(label);
-                    var tile = Button(stack,()=>{ filter = f; scroll.ScrollToTop(); RefreshPage(); });
-                    tile.Padding = new W.Thickness(2);
+                    var inner=new C.DockPanel();
+                    var badge=new C.Border { Width=34,Height=34,CornerRadius=new W.CornerRadius(17),
+                        Background=Paint(colors[i].Blend(Theme.P.Panel,.12f)),Child=Glyph(Badges[i],colors[i]) };
+                    Dock(inner,badge,C.Dock.Left);
+                    inner.Children.Add(stack);
+                    var tile = Button(inner,()=>{ filter = f; scroll.ScrollToTop(); RefreshPage(); });
+                    tile.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
+                    tile.SizeChanged+=(_,_)=>badge.Visibility=tile.ActualWidth>=154?W.Visibility.Visible:W.Visibility.Collapsed;
+                    tile.Padding = new W.Thickness(5,2,5,2);
                     tile.Margin = new W.Thickness(2,0,2,0);
                     if (filter == f) { tile.BorderBrush = Blue; tile.BorderThickness = new W.Thickness(2); tile.Background = Paint(Theme.P.AccentSoft); }
                     tiles.Children.Add(tile);
                 }
             }
-            header.Children.Add(Text(page == View.Programs ? State.Checking ? T("sub_checking") : owner._title.Text : T(Pages[(int)page]),20,true));
+            var heading=page==View.Programs ? State.Checking ? T("sub_checking") : owner._title.Text : T(Pages[(int)page]);
+            var title=new C.DockPanel();
+            var glyph=Glyph(page==View.Programs?"refresh":Symbols[(int)page],Accent,25);
+            glyph.Margin=new W.Thickness(0,0,12,0);
+            Dock(title,glyph,C.Dock.Left);
+            title.Children.Add(Text(heading,24,true));
+            header.Children.Add(title);
             if (State.LastError is string error) notices.Children.Add(Text(error,13,false,Red));
             if (State.NewDsu is {} rel && !Busy)
                 notices.Children.Add(Button(F("self_new",rel.Tag)+"   ·   "+T("btn_self_update"),async ()=>await owner.ApplySelfUpdateAsk()));
@@ -270,20 +347,30 @@ public sealed partial class MainForm
             bar.Value = owner._progBar.Value;
         }
 
+        void RefreshTiles()
+        {
+            for(int i=0;i<tiles.Children.Count;i++)
+            {
+                var group=owner.RowsFor(Categories[i]);
+                counts[i].Text=(search.Text.Trim().Length>0?group.Count(Matches)+"/":"")+group.Count();
+            }
+        }
+        bool Matches(ProgramRow r) => r.Name.Contains(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase);
+        static string Available(ProgramRow r) => Value(r.Status==RowStatus.Latest && r.Available.Length==0 ? r.Installed : r.Available);
+        static string Source(ProgramRow r)
+        {
+            var src=r.SourceText ?? Choco.SourceName(r.Item?.Source) ?? (r.Status==RowStatus.Latest?"winget":"");
+            if (src.Length==0 && r.App?.Scope==InstallScope.Portable) src=T("scope_Portable");
+            if (r.Item?.AltSource is {} alt) src+=" +"+Choco.SourceName(alt);
+            return Value(src);
+        }
+
         void RenderRows()
         {
             content.Children.Clear();
+            content.MaxWidth = page is View.Settings or View.About ? 1160 : double.PositiveInfinity;
             if (page == View.Settings) { SettingsPage(); return; }
-            if (page == View.About)
-            {
-                content.Children.Add(Panel(Text("DIMEX Software Updater\n"+SelfUpdate.DisplayVersion,22,true),26));
-                content.Children.Add(Text(State.SelfStatus));
-                var check = Button(T("btn_self_check"),async ()=>{ await State.CheckSelfAsync(); RefreshPage(); },true);
-                check.IsEnabled = !Busy;
-                content.Children.Add(check);
-                content.Children.Add(Button("GitHub ↗",()=>SelfUpdate.OpenUrl("https://github.com/dimexmd/DSU/releases")));
-                return;
-            }
+            if (page == View.About) { AboutPage(); return; }
             if (page == View.Log)
             {
                 foreach (var day in Journal.Load().GroupBy(j=>j.Time.Date))
@@ -303,7 +390,7 @@ public sealed partial class MainForm
                 return;
             }
             if (iconVersion != State.IconsVersion) { icons.Clear(); iconVersion = State.IconsVersion; }
-            var list = owner.RowsFor(filter).Where(r=>r.Name.Contains(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase))
+            var list = owner.RowsFor(filter).Where(Matches)
                 .OrderBy(r=>r.SortGroup).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
             var title = new C.DockPanel { Margin = new W.Thickness(3,10,3,10) };
             var eligible = list.Where(owner.Checkable).Select(r=>r.Item!).ToList();
@@ -360,7 +447,7 @@ public sealed partial class MainForm
             btn.Padding = new W.Thickness(0,3,0,3);
             return btn;
         }
-        C.Button ProgramLine(ProgramRow r)
+        C.Grid ProgramLine(ProgramRow r)
         {
             var name = new C.DockPanel();
             if (owner.Checkable(r) && !Busy)
@@ -386,15 +473,34 @@ public sealed partial class MainForm
                 }
                 Dock(name,new C.Image { Source=icon, Width=24, Height=24, Margin=new W.Thickness(0,0,8,0) }, C.Dock.Left);
             }
-            name.Children.Add(Text(r.Name));
+            if (name.Children.OfType<C.Image>().Any()==false)
+            {
+                var placeholder=Glyph("grid",Muted,21);
+                placeholder.Margin=new W.Thickness(1,0,10,0);
+                Dock(name,placeholder,C.Dock.Left);
+            }
+            name.Children.Add(Text(r.Name,15));
             var (status,color,dim) = owner.StatusOf(r);
             if (dim) color = r.Status==RowStatus.Game ? (Theme.IsDark?Color.Plum:Color.SlateBlue) :
                 r.Status==RowStatus.SelfUpdating ? Green : Muted;
             var pill = new C.Border { Child=Text(status,12,false,color), CornerRadius=new W.CornerRadius(12),
                 Background=Paint(color.Blend(Theme.P.Panel,0.12f)), Padding=new W.Thickness(8,3,8,3),
                 HorizontalAlignment=W.HorizontalAlignment.Left, Margin=new W.Thickness(0,0,6,0) };
-            var source = r.SourceText ?? Choco.SourceName(r.Item?.Source) ?? "";
-            return Row(Columns(name,Text(Value(r.Installed),13),Text(Value(r.Available),13),pill,Text(Value(source),12)),()=>Details(r));
+            var line=Columns(name,Text(Value(r.Installed),14),Text(Available(r),14),pill,Text(Source(r),13));
+            var row=Row(line,()=>Details(r));
+            var grid=new C.Grid();
+            row.Margin=new W.Thickness(0,0,38,0);
+            grid.Children.Add(row);
+            var more=Button(Glyph("dots",Muted,18),()=>{
+                var pt=grid.PointToScreen(new W.Point(grid.ActualWidth-32,grid.ActualHeight));
+                owner.ShowModernMenu(r,new Point((int)pt.X,(int)pt.Y));
+            });
+            more.ToolTip=T("more_dsu");
+            more.HorizontalAlignment=W.HorizontalAlignment.Right;
+            more.BorderThickness=new W.Thickness(0);
+            grid.Children.Add(more);
+            grid.MouseRightButtonUp+=(_,e)=>{owner.ShowModernMenu(r,Control.MousePosition);e.Handled=true;};
+            return grid;
         }
         static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
         public void Details(ProgramRow r)
@@ -408,7 +514,7 @@ public sealed partial class MainForm
             stack.Children.Add(title);
             stack.Children.Add(Text(r.App?.Publisher??""));
             stack.Children.Add(Panel(Text(owner.StatusOf(r).text,14,true,Accent)));
-            stack.Children.Add(Panel(Text(T("col_installed")+"   "+Value(r.Installed)+"\n"+T("col_available")+"   "+Value(r.Available))));
+            stack.Children.Add(Panel(Text(T("col_installed")+"   "+Value(r.Installed)+"\n"+T("col_available")+"   "+Available(r)+"\n"+T("col_source")+"   "+Source(r))));
             if (r.Item!=null) stack.Children.Add(Text(r.Item.Id));
             if (owner.Checkable(r) && !Busy) Add(Button(T("menu_update"),async ()=>await owner.UpdateItems(new(){r.Item!}),true));
             if (r.HasStoreLink) Add(Button(T("menu_store"),()=>SelfUpdate.OpenUrl(r.StoreUrl)));
@@ -418,40 +524,160 @@ public sealed partial class MainForm
             drawer.Visibility = W.Visibility.Visible;
         }
 
+        int section;
+        static C.StackPanel Block(string icon, string title)
+        {
+            var stack=new C.StackPanel();
+            var head=Caption(icon,title,Theme.P.Text,18);
+            head.Margin=new W.Thickness(0,0,0,12);
+            stack.Children.Add(head);
+            return stack;
+        }
+        static void Field(C.StackPanel stack,string label,W.FrameworkElement control)
+        {
+            var line=new C.DockPanel { Margin=new W.Thickness(0,12,0,12) };
+            control.VerticalAlignment=W.VerticalAlignment.Center;
+            Dock(line,control,C.Dock.Right);
+            var caption=Text(label,15);
+            caption.TextWrapping=W.TextWrapping.Wrap;
+            caption.Margin=new W.Thickness(0,0,12,0);
+            line.Children.Add(caption);
+            stack.Children.Add(line);
+        }
+        void Toggle(C.StackPanel stack,string key,bool value,Action<bool> set,bool enabled=true)
+        {
+            var toggle=new C.Primitives.ToggleButton { IsChecked=value, IsEnabled=!Busy && enabled,
+                Style=(W.Style)Root.FindResource("DsuSwitch"), ToolTip=T(key) };
+            W.Automation.AutomationProperties.SetName(toggle,T(key));
+            toggle.Click+=(_,_)=>{ set(toggle.IsChecked==true); State.Settings.Save(); RenderRows(); };
+            Field(stack,T(key),toggle);
+        }
         void SettingsPage()
         {
-            var s = State.Settings;
-            var stack = new C.StackPanel();
-            stack.Children.Add(Text(T("set_theme"),17,true));
-            var line = new C.WrapPanel();
-            foreach (string key in new[]{"system","light","dark"})
+            var s=State.Settings;
+            var tabs=new C.WrapPanel { Margin=new W.Thickness(0,0,0,15) };
+            string[] labels={"basic_dsu","set_sources","alerts_dsu","sc_selfupd"};
+            foreach (var index in Enumerable.Range(0,labels.Length))
             {
-                var b = Button(T("theme_"+key),()=>{ s.Theme=key; s.Save(); RenderRows(); },s.Theme==key);
-                b.Margin = new W.Thickness(0,8,8,8);
-                line.Children.Add(b);
+                var tab=Button(T(labels[index]),()=>{section=index;RenderRows();},section==index);
+                tab.Margin=new W.Thickness(0,0,8,4);
+                tab.FontSize=14;
+                tabs.Children.Add(tab);
             }
-            stack.Children.Add(line);
-            if (Theme.IsDark != (s.Theme=="dark" || s.Theme=="system" && Theme.WindowsAppsDark()))
+            content.Children.Add(tabs);
+            if (section==0)
             {
-                stack.Children.Add(Text(T("theme_restart")));
-                var restart = Button(T("btn_restart"),owner.Restart);
-                restart.IsEnabled = !Busy;
-                stack.Children.Add(restart);
+                var look=Block("grid",T("sc_look"));
+                var line=new C.WrapPanel();
+                foreach (var key in new[]{"light","dark","system"})
+                {
+                    var preview=new C.StackPanel();
+                    var mini=new C.Grid { Width=100, Height=48 };
+                    mini.Background=key=="system" ? new M.LinearGradientBrush(M.Colors.WhiteSmoke,M.Colors.MidnightBlue,35) : Paint(key=="dark"?Theme.Dark.Bg:Theme.Light.Bg);
+                    mini.Children.Add(new C.Border { Background=Blue,Width=25,Height=8,HorizontalAlignment=W.HorizontalAlignment.Left,Margin=new W.Thickness(5,0,0,0) });
+                    foreach (int y in new[]{8,21,34}) mini.Children.Add(new C.Border { Height=6, Background=M.Brushes.SlateGray,Opacity=.45,VerticalAlignment=W.VerticalAlignment.Top, Margin=new W.Thickness(38,y,6,0) });
+                    preview.Children.Add(mini);
+                    var caption=Text(T("theme_"+key),13,true);
+                    caption.TextAlignment=W.TextAlignment.Center;
+                    preview.Children.Add(caption);
+                    var choice=Button(preview,()=>{s.Theme=key;s.Save();RenderRows();});
+                    choice.Margin=new W.Thickness(6,0,0,0);
+                    choice.Padding=new W.Thickness(6);
+                    if (s.Theme==key) { choice.BorderBrush=Blue;choice.BorderThickness=new W.Thickness(2); }
+                    line.Children.Add(choice);
+                }
+                Field(look,T("set_theme"),line);
+                if (Theme.IsDark!=(s.Theme=="dark" || s.Theme=="system" && Theme.WindowsAppsDark()))
+                {
+                    var restart=Button(T("btn_restart"),owner.Restart,true);
+                    restart.IsEnabled=!Busy;
+                    Field(look,T("theme_restart"),restart);
+                }
+                var languages=new C.ComboBox { ItemsSource=new[]{"English","Română","Русский"},Width=190,Padding=new W.Thickness(9),
+                    SelectedIndex=Lang switch { "en"=>0,"ro"=>1,_=>2 },IsEnabled=!Busy };
+                languages.SelectionChanged+=(_,_)=>{
+                    if(languages.SelectedIndex<0)return;
+                    var lang=new[]{"en","ro","ru"}[languages.SelectedIndex];
+                    if(lang!=Lang)owner.BeginInvoke(new Action(()=>owner.SetLanguage(lang)));
+                };
+                Field(look,T("set_lang"),languages);
+                content.Children.Add(Panel(look,20));
+                var checks=Block("refresh",T("sc_check"));
+                Toggle(checks,"s_auto",s.AutoCheck,v=>{s.AutoCheck=v;owner._tray.Reschedule();});
+                var hours=new C.ComboBox { ItemsSource=Enumerable.Range(1,168).ToArray(),Width=140,Padding=new W.Thickness(8),
+                    SelectedIndex=Math.Clamp(s.CheckIntervalHours,1,168)-1,IsEnabled=s.AutoCheck&&!Busy };
+                hours.SelectionChanged+=(_,_)=>{ if(hours.SelectedItem is int n){s.CheckIntervalHours=n;s.Save();owner._tray.Reschedule();} };
+                Field(checks,T("s_interval"),hours);
+                Toggle(checks,"set_autostart",s.AutoStart,v=>{s.AutoStart=v; Settings.ApplyAutoStart(v);});
+                content.Children.Add(Panel(checks,20));
             }
-            content.Children.Add(Panel(stack));
-            void Option(string key,bool value,Action<bool> set)
+            if (section==1)
             {
-                var b = new C.CheckBox { Content=Text(T(key)),IsChecked=value,IsEnabled=!Busy,Padding=new W.Thickness(7,0,0,0) };
-                b.Click += (_,_)=>{ set(b.IsChecked==true); s.Save(); };
-                content.Children.Add(Panel(b));
+                var sources=Block("search",T("set_sources"));
+                Toggle(sources,"s_winget",s.SourceWinget,v=>s.SourceWinget=v);
+                Toggle(sources,"s_store",s.SourceMsStore,v=>s.SourceMsStore=v);
+                bool choco=Choco.FindExe()!=null;
+                Toggle(sources,"s_choco",choco&&s.SourceChoco,v=>s.SourceChoco=v,choco);
+                if(!choco)sources.Children.Add(Text(T("s_choco_none"),13,false,Muted));
+                Toggle(sources,"s_web",s.SourceWeb,v=>s.SourceWeb=v);
+                Toggle(sources,"s_nv",s.SourceNvidia,v=>s.SourceNvidia=v);
+                Toggle(sources,"s_studio",s.NvidiaStudio,v=>s.NvidiaStudio=v,s.SourceNvidia);
+                Toggle(sources,"s_wu",s.SourceWinUpdate,v=>s.SourceWinUpdate=v);
+                sources.Children.Add(Text(T("src_applied"),13,false,Muted));
+                content.Children.Add(Panel(sources,20));
             }
-            Option("s_auto",s.AutoCheck,v=>{s.AutoCheck=v;owner._tray.Reschedule();});
-            Option("set_notify",s.NotifyOnUpdates,v=>s.NotifyOnUpdates=v);
-            Option("set_testbuilds",s.TestBuilds,v=>s.TestBuilds=v);
-            content.Children.Add(Button(T("advanced_dsu")+"  ↗",()=>{
-                owner.SwitchShell(false);
-                owner.ShowView(View.Settings);
-            }));
+            if(section==2)
+            {
+                var alerts=Block("info",T("alerts_dsu"));
+                Toggle(alerts,"set_notify",s.NotifyOnUpdates,v=>s.NotifyOnUpdates=v);
+                content.Children.Add(Panel(alerts,20));
+            }
+            if(section==3) SelfPanel();
+            var all=Button(T("advanced_dsu")+"  ↗",()=>{owner.SwitchShell(false);owner.ShowView(View.Settings);});
+            all.HorizontalAlignment=W.HorizontalAlignment.Left;
+            all.ToolTip=T("classic")+" · F9";
+            content.Children.Add(all);
+        }
+        bool checkingSelf;
+        void SelfPanel()
+        {
+            var updates=Block("down",T("sc_selfupd"));
+            var check=Button(T("btn_self_check"),async ()=>{
+                if (checkingSelf || Busy) return;
+                checkingSelf=true;
+                RenderRows();
+                try { await State.CheckSelfAsync(); }
+                finally { checkingSelf=false; RefreshPage(); }
+            },true);
+            check.IsEnabled=!Busy&&!checkingSelf;
+            Field(updates,checkingSelf?T("self_checking"):State.SelfStatus.Length>0?State.SelfStatus:SelfUpdate.DisplayVersion,check);
+            Toggle(updates,"s_selfupd",State.Settings.CheckSelfUpdate,v=>State.Settings.CheckSelfUpdate=v);
+            Toggle(updates,"set_testbuilds",State.Settings.TestBuilds,v=>State.Settings.TestBuilds=v);
+            content.Children.Add(Panel(updates,20));
+        }
+        void AboutPage()
+        {
+            var hero=new C.DockPanel { Height=146 };
+            Dock(hero,new C.Image { Source=eagle, Width=114, Height=114, Margin=new W.Thickness(6,0,25,0) },C.Dock.Left);
+            var brand=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
+            brand.Children.Add(Text("DIMEX",34,true));
+            brand.Children.Add(Text("Software Updater",25));
+            brand.Children.Add(Text(SelfUpdate.DisplayVersion+"   ·   x64",16,false,Muted));
+            hero.Children.Add(brand);
+            var banner=Panel(hero,20);
+            banner.Background=new M.LinearGradientBrush(((M.SolidColorBrush)Paint(Theme.P.Panel)).Color,Paint(Theme.P.AccentSoft).Color,15);
+            content.Children.Add(banner);
+            SelfPanel();
+            var links=Block("info",T("links_dsu"));
+            foreach (var (key,path) in new[]{("GitHub",""),(T("versions_dsu"),"/releases")})
+            {
+                var link=Button(key+"   ↗",()=>SelfUpdate.OpenUrl("https://github.com/dimexmd/DSU"+path));
+                link.HorizontalContentAlignment=W.HorizontalAlignment.Left;
+                link.FontSize=15;
+                link.Margin=new W.Thickness(0,3,0,3);
+                links.Children.Add(link);
+            }
+            content.Children.Add(Panel(links,20));
         }
     }
 }

@@ -113,7 +113,7 @@ public sealed partial class MainForm : Form
     {
         base.OnHandleCreated(e);
         Theme.TitleBar(this);
-        Theme.Caption(this, Theme.Nav(_state.Settings.NavColor));
+        Theme.Caption(this, Theme.Nav(_modern == null ? _state.Settings.NavColor : "light"));
     }
 
     /// <summary>The first menu item starts at the same height as the program list in the main window.</summary>
@@ -1727,12 +1727,22 @@ public sealed partial class MainForm : Form
         MessageBox.Show(this, what + "\r\n\r\n" + j.Detail, j.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
+    ProgramRow? _modernMenuRow;
+
+    void ShowModernMenu(ProgramRow row, Point point)
+    {
+        if (_selfUpdating) return;
+        _modernMenuRow = row;
+        try { _menu.Show(point); }
+        finally { _modernMenuRow = null; }
+    }
+
     void BuildContextMenu(System.ComponentModel.CancelEventArgs e)
     {
         _menu.Items.Clear();
         var sel = _list.SelectedItems.Cast<ListViewItem>().ToList();
-        if (sel.Count == 0) { e.Cancel = true; return; }
-        if (_view == View.Log)
+        if (_modernMenuRow == null && sel.Count == 0) { e.Cancel = true; return; }
+        if (_modernMenuRow == null && _view == View.Log)
         {
             if (sel.Count != 1 || sel[0].Tag is not JournalEntry { Detail.Length: > 0 } je) { e.Cancel = true; return; }
             _menu.Items.Add(Loc.T("j_detail_show"), null, (_, _) => ShowJournalDetail());
@@ -1740,7 +1750,7 @@ public sealed partial class MainForm : Form
             return;
         }
 
-        var rowsSel = SelectedRows();
+        var rowsSel = _modernMenuRow is {} row ? new List<ProgramRow>{row} : SelectedRows();
         if (rowsSel.Count == 0) { e.Cancel = true; return; }
         var first = rowsSel[0];
         bool busy = _state.JobRunning || _state.Checking;

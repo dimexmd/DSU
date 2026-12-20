@@ -12,6 +12,10 @@ public static class Loc
 
     static readonly Dictionary<string, (string en, string ru, string ro)> S = new()
     {
+        ["basic_dsu"] = ("General","Основные","Generale"),
+        ["alerts_dsu"] = ("Notifications","Уведомления","Notificări"),
+        ["links_dsu"] = ("Useful links","Полезные ссылки","Linkuri utile"),
+        ["versions_dsu"] = ("Version history","История версий","Istoricul versiunilor"),
         ["classic"] = ("Classic view", "Классический вид", "Interfață clasică"),
         ["advanced_dsu"] = ("All settings", "Все настройки", "Toate setările"),
         ["group_games"] = ("Games", "Игры", "Jocuri"),

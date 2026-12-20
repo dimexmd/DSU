@@ -22,4 +22,23 @@
    </Setter.Value>
   </Setter>
  </Style>
+ <Style x:Key="DsuSwitch" TargetType="ToggleButton">
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="ToggleButton">
+     <Border x:Name="track" Background="#75849B" Width="46" Height="24" CornerRadius="12">
+      <Ellipse x:Name="knob" Width="18" Height="18" Fill="White" HorizontalAlignment="Left" Margin="3"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="track" Property="Background" Value="#086CE8"/>
+       <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
 </ResourceDictionary>
