@@ -31,7 +31,7 @@ public static class Updater
         catch { return false; }
     }
 
-    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, bool deleteShortcuts = false, CancellationToken ct = default)
+    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, bool deleteShortcuts = false, CancellationToken ct = default, Func<bool>? stopBeforeNext = null)
     {
         var shortcutsBefore = deleteShortcuts ? DesktopShortcuts() : null;
         // --ignore-security-hash only works after this admin-only winget setting is on
@@ -40,6 +40,7 @@ public static class Updater
 
         foreach (var it in items)
         {
+            if (stopBeforeNext?.Invoke() == true) break;
             ct.ThrowIfCancellationRequested();
             report(new JobEvent { Id = it.Id, State = UpdState.Running });
 

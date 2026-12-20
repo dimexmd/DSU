@@ -34,6 +34,7 @@ public sealed partial class MainForm
                 new W.Interop.WindowInteropHelper(Window).Owner=parent.Handle;
                 Window.Resources.MergedDictionaries.Add(new W.ResourceDictionary {
                     Source=new Uri("pack://application:,,,/DSU;component/ShellStyles.xaml") });
+                PaletteResources(Window.Resources);
                 var heading=Text(title,20,true);
                 heading.TextWrapping=W.TextWrapping.Wrap;
                 Header.Children.Add(heading);

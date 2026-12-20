@@ -7,6 +7,8 @@ public sealed class JournalEntry
 {
     public DateTime Time { get; set; }
     public string Name { get; set; } = "";
+    public string PackageId { get; set; } = "";
+    public string Source { get; set; } = "";
     public string Method { get; set; } = "";
     public string What { get; set; } = "";   // Loc key
     public string Arg { get; set; } = "";

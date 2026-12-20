@@ -12,7 +12,8 @@ public sealed class Settings
     /// <summary>Left menu color: "navy", "blue", "sky" or "light".</summary>
     public string NavColor { get; set; } = "blue";
     public int CheckIntervalHours { get; set; } = 6;
-    /// <summary>Repeat the check every CheckIntervalHours. Off: only at start and by hand.</summary>
+    /// <summary>Check when the app starts, independently of the periodic schedule.</summary>
+    public bool CheckAtStartup { get; set; } = true;
     public bool AutoCheck { get; set; } = true;
     public bool AutoStart { get; set; }
     public bool NotifyOnUpdates { get; set; } = true;

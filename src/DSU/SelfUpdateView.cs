@@ -101,7 +101,10 @@ public sealed partial class MainForm
             }
             body.Children.Add(Command(T("versions_dsu")+"  ↗",()=>SelfUpdate.OpenUrl(rel.PageUrl)));
             ui.Status.Margin=new W.Thickness(0,16,0,6);
-            body.Children.Add(ui.Status);
+            var statusRow=new C.DockPanel();
+            Dock(statusRow,Badge("down",Accent),C.Dock.Left);
+            statusRow.Children.Add(ui.Status);
+            body.Children.Add(statusRow);
             body.Children.Add(ui.Bar);
             body.Children.Add(Note(T("dsu_hint")));
             var actions=new C.WrapPanel { HorizontalAlignment=W.HorizontalAlignment.Right,Margin=new W.Thickness(0,8,0,0) };
@@ -122,6 +125,10 @@ public sealed partial class MainForm
             var body=new C.StackPanel { Margin=new W.Thickness(22) };
             body.Children.Add(UpdateTitle(CurrentLabel+"   →   "+VersionLabel(rel)));
             var list=new C.StackPanel();
+            var timeline=new C.Grid();
+            timeline.Children.Add(new C.Border { Background=Paint(Theme.P.Border),Width=2,
+                Margin=new W.Thickness(17,30,0,30),HorizontalAlignment=W.HorizontalAlignment.Left });
+            timeline.Children.Add(list);
             var active=restarting?2:1;
             var labels=new[]{"dsu_done","dsu_swap","dsu_restart"};
             for(int i=0;i<3;i++)
@@ -136,14 +143,14 @@ public sealed partial class MainForm
                 line.Children.Add(row);
                 list.Children.Add(line);
             }
-            body.Children.Add(Panel(list,16));
+            body.Children.Add(Panel(timeline,16));
             body.Children.Add(Note(T("dsu_hint")));
             return new C.Border { Width=512,Background=Paint(Bg),Child=body };
         }
 
         void ShowLayer(C.Grid layer)
         {
-            drawer.Visibility=W.Visibility.Collapsed;
+            HideDetails();
             layout.IsEnabled=false;
             Root.Children.Add(layer);
         }

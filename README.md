@@ -6,6 +6,8 @@ The WPF front end uses DSU’s own icons and the existing update engine. Press F
 
 Portable Windows app that finds installed programs and keeps them up to date.
 
+The Programs page shows the active queue and download progress when reported by the installer. Stop queue lets the current installation finish and skips the remaining packages. Use the journal filters to find failed updates. Retry uses a matching package from the current update list. The startup check and the periodic schedule can be enabled independently.
+
 During a check, the Programs page shows the current stage, elapsed time and status of enabled sources. The ring counts processed sources, including skipped, cached and failed checks. Preliminary update counts may change as DSU matches packages. Stop cancels the current check before publication of the new list. An external Windows Update search may still finish in the background. The results panel returns to the list automatically or immediately via Programs.
 
 - Finds programs in the registry (for all users and per user), Microsoft Store apps and portable programs in chosen folders.

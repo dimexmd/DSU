@@ -1238,6 +1238,16 @@ public sealed class AppState
     // ---- install --------------------------------------------------------------------------
 
     List<UpdateItem>? _jobItems;
+    internal IReadOnlyList<UpdateItem> QueueItems => _jobItems ?? new List<UpdateItem>();
+    volatile bool _queueStopping;
+    internal bool QueueStopping => _queueStopping;
+    internal void StopQueue()
+    {
+        if (!JobRunning || _queueStopping) return;
+        if (_progressFile != null) File.WriteAllText(_progressFile + ".stop", "");
+        _queueStopping = true;
+        Raise();
+    }
     int _jobDone;
     Process? _worker;
     string? _jobFile, _progressFile;
@@ -1263,6 +1273,7 @@ public sealed class AppState
         }
 
         foreach (var i in items) { i.State = UpdState.Queued; i.Note = ""; }
+        _queueStopping = false;
         _jobItems = items;
         _jobDone = 0;
         Current = null;
@@ -1287,7 +1298,7 @@ public sealed class AppState
             // Already elevated or only per-user Store updates: install in-process, events come back to the UI thread.
             var sc = SynchronizationContext.Current;
             job.DeleteShortcuts = Settings.DeleteNewShortcuts;
-            _ = Task.Run(() => Updater.RunAsync(job.Items, deleteShortcuts: job.DeleteShortcuts, report: e =>
+            _ = Task.Run(() => Updater.RunAsync(job.Items, deleteShortcuts: job.DeleteShortcuts, stopBeforeNext: () => _queueStopping, report: e =>
             {
                 if (sc != null) sc.Post(_ => OnEvent(e), null); else OnEvent(e);
             }));
@@ -1296,7 +1307,7 @@ public sealed class AppState
 
         var dir = Path.Combine(Settings.DataDir, "jobs");
         Directory.CreateDirectory(dir);
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var stamp = Guid.NewGuid().ToString("N");
         _jobFile = Path.Combine(dir, $"job-{stamp}.json");
         _progressFile = Path.Combine(dir, $"progress-{stamp}.jsonl");
         File.WriteAllText(_progressFile, "");
@@ -1403,7 +1414,7 @@ public sealed class AppState
         Journal.Add(new JournalEntry
         {
             Time = DateTime.Now,
-            Name = it.Name,
+            Name = it.Name, PackageId = it.Id, Source = it.Source,
             Method = it.Source == Winget.Store ? "Microsoft Store" : it.Source == Choco.Src ? Choco.Display : it.Source == WinUpdate.Src ? WinUpdate.Src : "winget",
             From = it.Current,
             To = it.Available,
@@ -1423,10 +1434,13 @@ public sealed class AppState
         _worker?.Dispose();
         _worker = null;
         try { if (_jobFile != null) File.Delete(_jobFile); } catch { }
-        try { if (_progressFile != null) File.Delete(_progressFile); } catch { }
+        try { if (_progressFile != null) { File.Delete(_progressFile); File.Delete(_progressFile + ".stop"); } } catch { }
         _jobFile = _progressFile = null;
         var finished = _jobItems ?? new List<UpdateItem>();
         if (finished.Any(i => i.Source == WinUpdate.Src && i.State == UpdState.Done)) _wuDrivers = null;
+        foreach (var pending in finished.Where(i => i.State == UpdState.Queued))
+            pending.State = UpdState.Available;
+        _queueStopping = false;
         _jobItems = null;
         JobFinished?.Invoke(
             finished.Where(i => i.State == UpdState.Done).ToList(),

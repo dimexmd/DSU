@@ -39,7 +39,7 @@ public sealed class TrayContext : ApplicationContext
         // A second DSU.exe launch signals this event: show the window.
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent,
-            (_, _) => _ui.BeginInvoke(new Action(ShowForm)), null, Timeout.Infinite, executeOnlyOnce: false);
+            (_, _) => _ui.BeginInvoke(new Action(() => ShowForm())), null, Timeout.Infinite, executeOnlyOnce: false);
 
         // A newer DSU asks us to exit.
         _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
@@ -54,15 +54,15 @@ public sealed class TrayContext : ApplicationContext
 
         _timer.Tick += async (_, _) => await RunCheck();
 
-        if (!startHidden) ShowForm();
+        if (!startHidden) ShowForm(initial:true);
         if (afterUpdate)
             _tray.ShowBalloonTip(5000, Loc.T("app_title"), Loc.F("self_updated", SelfUpdate.DisplayVersion), ToolTipIcon.Info);
 
         var s = _state.Settings;
         bool overdue = s.LastCheck == null || DateTime.Now - s.LastCheck > TimeSpan.FromHours(Math.Max(1, s.CheckIntervalHours));
         // Started with Windows: give the system a minute before the first check.
-        // with the periodic check off DSU still checks once at every start
-        Schedule(overdue || !s.AutoCheck ? TimeSpan.FromSeconds(startHidden ? 60 : 2) : null);
+        Schedule(s.CheckAtStartup ? TimeSpan.FromSeconds(startHidden ? 60 : 2) :
+            s.AutoCheck && overdue ? TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours,1,168)) : null);
     }
 
     void BuildMenu()
@@ -161,13 +161,13 @@ public sealed class TrayContext : ApplicationContext
                 Loc.F("done_many", done.Count, failed.Count));
     }
 
-    void ShowForm()
+    void ShowForm(bool initial=false)
     {
         if (_form == null || _form.IsDisposed)
             _form = new MainForm(_state, this, _icon);
         _form.RefreshAll();
         _form.Show();
-        _ = QuickRescan();
+        if(!initial) _ = QuickRescan();
         _form.RestoreFromTray();
         _form.Activate();
     }

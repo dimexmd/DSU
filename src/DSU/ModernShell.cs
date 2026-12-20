@@ -80,6 +80,7 @@ public sealed partial class MainForm
             shell.VerifySearch(theme);
             shell.VerifyCancellation(theme);
             shell.VerifyUpdate(theme);
+            shell.VerifyActivity(theme);
             shell.CheckPrograms(new() { form._rows.Single(r=>r.Name=="7-Zip") },theme);
             shell.Details(form._rows.First());
             shell.Root.UpdateLayout();
@@ -93,6 +94,9 @@ public sealed partial class MainForm
         readonly MainForm owner;
         AppState State => owner._state;
         readonly C.DockPanel layout = new();
+        readonly C.DockPanel side = new() { Width=222 };
+        readonly C.StackPanel aboutNav = new();
+        readonly C.TextBlock brandLabel=Text("DIMEX\nSoftware Updater",15,true);
         readonly C.StackPanel nav = new(), content = new(), notices = new();
         readonly C.Primitives.UniformGrid tiles = new() { Rows = 1, Columns = 7 };
         readonly C.TextBox search = new();
@@ -155,16 +159,21 @@ public sealed partial class MainForm
             if (Root.ActualWidth < 500 || Root.ActualHeight < 300) throw new InvalidOperationException("Empty WPF host");
             if (view==View.Programs)
             {
-                double top=nav.TranslatePoint(new W.Point(),Root).Y;
-                double bottom=tiles.TranslatePoint(new W.Point(0,tiles.ActualHeight),Root).Y;
-                if (Math.Abs(top-bottom)>1 || tiles.Children.Count!=7 || hint.IsVisible!=(search.Text.Length==0))
+                if(nav.IsVisible && tableStart?.IsVisible==true && tableStart.Parent==content)
+                {
+                    double menuTop=nav.Children[0].TranslatePoint(new W.Point(),Root).Y;
+                    double tableTop=tableStart.TranslatePoint(new W.Point(),Root).Y+scroll.VerticalOffset;
+                    if(Math.Abs(menuTop-tableTop)>1)
+                        throw new InvalidOperationException($"Programs alignment: {menuTop} vs {tableTop}");
+                }
+                if (tiles.Children.Count!=7 || hint.IsVisible!=(search.Text.Length==0))
                     throw new InvalidOperationException("Dashboard layout failed");
                 var latest=owner._rows.Single(r=>r.Name=="7-Zip");
                 if (Available(latest)!="26.06" || Source(latest)!="winget") throw new InvalidOperationException("Missing catalog data");
             }
             var frame=new M.Imaging.RenderTargetBitmap((int)Root.ActualWidth,(int)Root.ActualHeight,96,96,M.PixelFormats.Pbgra32);
             frame.Render(Root);
-            if (view==View.Log || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
+            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
             Directory.CreateDirectory("ui-check");
             using var file=File.Create($"ui-check/{theme}-{view}{suffix}{(view==View.Settings && section!=0 ? "-"+section : "")}.png");
             var png=new M.Imaging.PngBitmapEncoder();
@@ -207,30 +216,41 @@ public sealed partial class MainForm
             return image;
         }
 
+        static void PaletteResources(W.ResourceDictionary resources)
+        {
+            resources["DsuInk"]=Paint(Theme.P.Text);
+            resources["DsuSurface"]=Paint(Theme.P.Panel);
+            resources["DsuBorder"]=Paint(Theme.P.Border);
+        }
+
         public ModernShell(MainForm form)
         {
             owner = form;
             Root.Resources.MergedDictionaries.Add(new W.ResourceDictionary { Source = new Uri("pack://application:,,,/DSU;component/ShellStyles.xaml") });
+            PaletteResources(Root.Resources);
             Root.UseLayoutRounding = true;
             Root.Background = Paint(Bg);
             Root.Children.Add(layout);
-            var side = new C.DockPanel { Width = 206, Background = Paint(Theme.P.Panel) };
+            Dock(side,aboutNav,C.Dock.Bottom);
             Dock(layout,side,C.Dock.Left);
             layout.Children.Add(new C.Border { Padding = new W.Thickness(15,0,15,8), Child = Body() });
             const int headerHeight = 68, tileHeight = 84;
-            var logo = new C.StackPanel { Height = headerHeight + tileHeight, Orientation = C.Orientation.Horizontal };
+            var logo = new C.StackPanel { Height = headerHeight + tileHeight + 74, Orientation = C.Orientation.Horizontal };
+            // Follow the first group before scrolling, keeping navigation stationary while scrolling.
+            Root.LayoutUpdated+=(_,_)=>{
+                if(page!=View.Programs || !nav.IsVisible || tableStart?.IsVisible!=true || tableStart.Parent!=content) return;
+                double y=tableStart.TranslatePoint(new W.Point(),Root).Y+scroll.VerticalOffset;
+                if(y>0 && Math.Abs(logo.Height-y)>.5) logo.Height=y;
+            };
             using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("dimex-logo.png")!;
             eagle = BitmapSource(stream);
             logo.Children.Add(new C.Image { Source = eagle, Width = 54, Height = 54, Margin = new W.Thickness(10,18,8,0), VerticalAlignment = W.VerticalAlignment.Top });
-            var brand = Text("DIMEX\nSoftware Updater",15,true);
+            var brand=brandLabel;
             brand.VerticalAlignment = W.VerticalAlignment.Top;
             brand.Margin = new W.Thickness(0,21,0,0);
             logo.Children.Add(brand);
             Dock(side,logo,C.Dock.Top);
-            var classic = Button(T("classic")+" · F9",()=>owner.SwitchShell(false,true));
-            classic.FontSize = 11;
-            classic.Margin = new W.Thickness(6);
-            Dock(side,classic,C.Dock.Bottom);
+            Root.SizeChanged+=(_,_)=>SizeDrawer();
             side.Children.Add(nav);
             tiles.Height = tileHeight;
             header.Height = headerHeight;
@@ -266,7 +286,7 @@ public sealed partial class MainForm
                 hint.Visibility=empty?W.Visibility.Visible:W.Visibility.Collapsed;
                 clearSearch.Visibility=empty?W.Visibility.Collapsed:W.Visibility.Visible;
                 DismissScan();
-                drawer.Visibility=W.Visibility.Collapsed;
+                HideDetails();
                 scroll.ScrollToTop();
                 RefreshTiles();
                 RenderRows();
@@ -278,7 +298,8 @@ public sealed partial class MainForm
             Root.PreviewKeyDown += (_,e) => {
                 if (e.Key == System.Windows.Input.Key.Escape)
                 {
-                    if (drawer.IsVisible) drawer.Visibility = W.Visibility.Collapsed;
+                    if (drawer.IsVisible) HideDetails();
+                    else if(page==View.Log) logSearch.Clear();
                     else search.Clear();
                     e.Handled = true;
                 }
@@ -301,17 +322,64 @@ public sealed partial class MainForm
             SetupScanLayer();
             return body;
         }
-        public void FocusSearch() { Navigate(View.Programs); search.Focus(); search.SelectAll(); }
+        public void FocusSearch() { if(page==View.Log){ logSearch.Focus();logSearch.SelectAll();return; } Navigate(View.Programs); search.Focus(); search.SelectAll(); }
         public void Navigate(View v)
         {
+            if(v==View.Log) { history=null; expanded=null; }
             page = v;
             scroll.ScrollToTop();
             RefreshPage();
         }
         bool Busy => State.Checking || State.JobRunning || owner._selfUpdating;
+        void RenderNavigation()
+        {
+            aboutNav.Children.Clear();
+            var palette=Theme.Nav(State.Settings.NavColor);
+            side.Background=new M.LinearGradientBrush(Paint(palette.Top).Color,Paint(palette.Bottom).Color,90);
+            brandLabel.Foreground=Paint(palette.LightBg?Theme.P.Text:Color.White);
+            static M.Brush WhiteTint(byte alpha) => new M.SolidColorBrush(M.Color.FromArgb(alpha,255,255,255));
+            foreach(var v in Enum.GetValues<View>())
+            {
+                bool selected=v==page;
+                var title=selected?palette.Strong:palette.LightBg?Color.FromArgb(41,69,111):Color.White;
+                var sub=selected || palette.LightBg?Color.FromArgb(82,102,135):Color.White.Blend(palette.Top,.83f);
+                var line=new C.DockPanel();
+                var disc=new C.Border { Width=32,Height=32,CornerRadius=new W.CornerRadius(16),
+                    Margin=new W.Thickness(0,0,10,0),VerticalAlignment=W.VerticalAlignment.Center,
+                    Background=selected?Paint(palette.Strong):palette.LightBg?Paint(Color.FromArgb(219,230,248)):WhiteTint(46),
+                    Child=Glyph(Symbols[(int)v],!selected && palette.LightBg?palette.Strong:Color.White,19) };
+                Dock(line,disc,C.Dock.Left);
+                int count=v==View.Programs?owner.RowsFor(Filter.Updates).Count():0;
+                if(count>0)
+                {
+                    var number=new C.Border { Background=Paint(Color.FromArgb(204,45,53)),CornerRadius=new W.CornerRadius(10),
+                        Padding=new W.Thickness(6,2,6,2),VerticalAlignment=W.VerticalAlignment.Center,
+                        Child=Text(count>99?"99+":count.ToString(),12,true,Color.White) };
+                    Dock(line,number,C.Dock.Right);
+                }
+                var labels=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
+                labels.Children.Add(Text(T(Pages[(int)v]),15,true,title));
+                var detail=v switch {
+                    View.Programs=>F("nav_sub_programs",owner._rows.Count),
+                    View.Settings=>T("nav_sub_settings"),View.Log=>T("nav_sub_log"),
+                    _=>F("nav_sub_about",SelfUpdate.DisplayVersion) };
+                labels.Children.Add(Text(detail,12,false,sub));
+                line.Children.Add(labels);
+                var button=Button(line,()=>Navigate(v));
+                button.Background=selected?Paint(Theme.IsDark?Color.FromArgb(232,240,255):Color.White):
+                    WhiteTint(palette.LightBg?(byte)140:(byte)26);
+                button.BorderBrush=palette.LightBg?Paint(Color.FromArgb(194,212,241)):WhiteTint(46);
+                button.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
+                button.Padding=new W.Thickness(9,3,9,3);
+                button.Height=50;
+                button.Margin=new W.Thickness(8,0,8,8);
+                (v==View.About?aboutNav:nav).Children.Add(button);
+            }
+        }
+
         public void RefreshPage()
         {
-            drawer.Visibility = W.Visibility.Collapsed;
+            HideDetails();
             nav.Children.Clear();
             header.Children.Clear();
             hint.Text=T("search");
@@ -320,18 +388,7 @@ public sealed partial class MainForm
             W.Automation.AutomationProperties.SetName(clearSearch,T("search_clear"));
             notices.Children.Clear();
             tiles.Children.Clear();
-            foreach (var v in Enum.GetValues<View>())
-            {
-                var ink = v == page ? Color.White : Theme.P.Text;
-                var line = Caption(Symbols[(int)v],T(Pages[(int)v]),ink);
-                var btn = Button(line,()=>Navigate(v),v==page);
-                btn.HorizontalContentAlignment = W.HorizontalAlignment.Left;
-                btn.Margin = new W.Thickness(7,0,7,5);
-                if (v==page) btn.Background=Paint(Theme.Nav(State.Settings.NavColor).Strong);
-                btn.Height = 42;
-                btn.BorderThickness = new W.Thickness(0);
-                nav.Children.Add(btn);
-            }
+            RenderNavigation();
             tiles.Visibility = page == View.Programs ? W.Visibility.Visible : W.Visibility.Collapsed;
             if (page == View.Programs)
             {
@@ -352,6 +409,8 @@ public sealed partial class MainForm
                     count.TextAlignment = W.TextAlignment.Center;
                     stack.Children.Add(count);
                     var label = Text(T(Keys[i]),13);
+                    var fullLabel=label.Text;
+                    var shortLabel=f==Filter.Retired?T("short_retired"):fullLabel;
                     label.TextWrapping = W.TextWrapping.Wrap;
                     label.TextAlignment = W.TextAlignment.Center;
                     stack.Children.Add(label);
@@ -362,21 +421,28 @@ public sealed partial class MainForm
                     inner.Children.Add(stack);
                     var tile = Button(inner,()=>{ DismissScan(); filter = f; scroll.ScrollToTop(); RefreshPage(); });
                     tile.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
-                    tile.SizeChanged+=(_,_)=>badge.Visibility=tile.ActualWidth>=154?W.Visibility.Visible:W.Visibility.Collapsed;
+                    tile.SizeChanged+=(_,_)=>{
+                        badge.Visibility=tile.ActualWidth>=160?W.Visibility.Visible:W.Visibility.Collapsed;
+                        label.Text=tile.ActualWidth<136?shortLabel:fullLabel;
+                        label.FontSize=tile.ActualWidth<112?(f==Filter.Ignored?10.5:12):13;
+                    };
                     tile.Padding = new W.Thickness(5,2,5,2);
                     tile.Margin = new W.Thickness(2,0,2,0);
                     if (filter == f) { tile.BorderBrush = Blue; tile.BorderThickness = new W.Thickness(2); tile.Background = Paint(Theme.P.AccentSoft); }
                     tiles.Children.Add(tile);
                 }
             }
-            find.IsEnabled=!State.Checking;
-            tiles.IsEnabled=!State.Checking;
-            var heading=page==View.Programs ? State.Checking ? T("sub_checking") : owner._title.Text : T(Pages[(int)page]);
+            find.IsEnabled=!Busy;
+            tiles.IsEnabled=!Busy;
+            if(page==View.Log) { history=null; expanded=null; LogHeader(); }
+            var heading=page==View.Programs ? State.JobRunning?T("q_title"):State.Checking?T("sub_checking"):owner._title.Text :
+                page==View.Log?T("j_title"):T(Pages[(int)page]);
             var title=new C.DockPanel();
             var glyph=Glyph(page==View.Programs?"refresh":Symbols[(int)page],Accent,25);
             glyph.Margin=new W.Thickness(0,0,12,0);
             Dock(title,glyph,C.Dock.Left);
-            title.Children.Add(Text(heading,24,true));
+            headingText=Text(heading,24,true);
+            title.Children.Add(headingText);
             header.Children.Add(title);
             if (State.LastError is string error) notices.Children.Add(Text(error,13,false,Red));
             if (State.NewDsu is {} rel && !Busy && page is View.Programs or View.Log)
@@ -388,8 +454,14 @@ public sealed partial class MainForm
             Progress();
             RenderRows();
         }
+        C.TextBlock? headingText;
         public void Progress()
         {
+            if(page==View.Programs && headingText!=null)
+            {
+                if(State.Checking) headingText.Text=T("sub_checking");
+                if(State.JobRunning) UpdateMeter(State.CurrentPhase,State.CurrentPercent);
+            }
             bool show = Busy || owner._showingResult;
             progress.Foreground = Paint(Theme.P.Text);
             progress.Margin = new W.Thickness(4,5,4,2);
@@ -397,10 +469,10 @@ public sealed partial class MainForm
             progress.Text = State.Checking
                 ? (page == View.Programs ? "" : T(State.CheckStage))
                 : (show ? owner._progText.Text : owner._status.Text);
-            progress.Visibility=progress.Text.Length==0?W.Visibility.Collapsed:W.Visibility.Visible;
+            progress.Visibility=progress.Text.Length==0 || (page==View.Programs && State.JobRunning)?W.Visibility.Collapsed:W.Visibility.Visible;
             progress.ToolTip = progress.Text;
             UpdateScan();
-            bar.Visibility = Busy && !State.Checking ? W.Visibility.Visible : W.Visibility.Collapsed;
+            bar.Visibility = Busy && !State.Checking && page!=View.Programs ? W.Visibility.Visible : W.Visibility.Collapsed;
             bar.IsIndeterminate = !State.Checking && owner._progBar.Style == ProgressBarStyle.Marquee;
             bar.Value = owner._progBar.Value;
         }
@@ -423,31 +495,18 @@ public sealed partial class MainForm
             return Value(src);
         }
 
+        C.Border? tableStart;
         void RenderRows()
         {
+            tableStart=null;
             content.Children.Clear();
             content.MaxWidth = page is View.Settings or View.About ? 1160 : double.PositiveInfinity;
             if (page == View.Programs && State.Checking) return;
             if (page == View.Settings) { SettingsPage(); return; }
             if (page == View.About) { AboutPage(); return; }
-            if (page == View.Log)
-            {
-                foreach (var day in Journal.Load().GroupBy(j=>j.Time.Date))
-                {
-                    var stack = Group(day.Key.ToShortDateString(),day.Count());
-                    foreach (var j in day)
-                    {
-                        var line = new C.DockPanel();
-                        Dock(line, Text(j.Time.ToString("HH:mm")+"    "), C.Dock.Left);
-                        Dock(line, Text(j.Method+"    "+T(j.Ok?"res_ok":"res_fail"),13,true,j.Ok?Green:Red), C.Dock.Right);
-                        line.Children.Add(Text(j.Name+"    "+j.From+" → "+j.To));
-                        stack.Children.Add(Row(line,()=>Prompt(
-                            (j.What.Length>0?F(j.What,j.Arg):"")+"\n"+j.Detail,j.Name)));
-                    }
-                }
-                if (content.Children.Count==0) content.Children.Add(Text(T("sub_log")));
-                return;
-            }
+            activeMeter=null;
+            if(page==View.Log) { LogPage(); return; }
+            if(State.JobRunning) { QueuePage(State.QueueItems,State.CurrentPhase,State.CurrentPercent); return; }
             if (iconVersion != State.IconsVersion) { icons.Clear(); iconVersion = State.IconsVersion; }
             var list = owner.RowsFor(filter).Where(Matches)
                 .OrderBy(r=>r.SortGroup).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -463,7 +522,7 @@ public sealed partial class MainForm
             title.Children.Add(Text(T(Keys[Array.IndexOf(Categories,filter)])+"   ·   "+list.Count,17,true));
             content.Children.Add(title);
             if (list.Count==0) { if(search.Text.Length>0) content.Children.Add(Text(F("search_none",search.Text))); return; }
-            content.Children.Add(Columns(Text(T("col_name")),Text(T("col_installed")),Text(T("col_available")),Text(T("col_status")),Text(T("col_source"))));
+            content.Children.Add(TableHeader("col_name","col_installed","col_available","col_status","col_source"));
             foreach (var group in list.GroupBy(r=>r.Status switch {
                 RowStatus.Game => "group_games", RowStatus.Component => "group_components",
                 RowStatus.SelfUpdate or RowStatus.SelfUpdating => "group_auto", RowStatus.Store => "rs_store",
@@ -478,23 +537,37 @@ public sealed partial class MainForm
         C.StackPanel Group(string name,int n)
         {
             var stack = new C.StackPanel();
-            var exp = new C.Expander { Header = Text(name+"    "+n,14,true), Content = stack,
+            var heading=new C.StackPanel { Orientation=C.Orientation.Horizontal,Margin=new W.Thickness(5,4,0,5) };
+            heading.Children.Add(Text(name,15,true));
+            heading.Children.Add(new C.Border { Child=Text(n.ToString(),13,true,Accent),Padding=new W.Thickness(9,1,9,1),
+                Background=Paint(Theme.P.AccentSoft),CornerRadius=new W.CornerRadius(12),Margin=new W.Thickness(10,0,0,0) });
+            var exp = new C.Expander { Header = heading, Content = stack,
                 Foreground = Paint(Theme.P.Text), IsExpanded = !collapsed.Contains(name) };
             exp.Expanded += (_,_)=>collapsed.Remove(name);
             exp.Collapsed += (_,_)=>collapsed.Add(name);
-            content.Children.Add(Panel(exp,7));
+            var card=Panel(exp,7);
+            if(page==View.Programs) tableStart??=card;
+            content.Children.Add(card);
             return stack;
         }
 
-        static C.Grid Columns(params W.UIElement[] cells)
+        C.Grid Columns(params W.UIElement[] cells)
         {
             var grid = new C.Grid { Margin = new W.Thickness(5,5,5,5) };
-            double[] widths = { 3.2,1.3,1.3,2.3,1.25 };
+            double[] widths = page==View.Log?new[]{3.0,1,2.3,1.7,1.5}:new[]{3.2,1.3,1.3,2.3,1.25};
             for (int i=0;i<cells.Length;i++)
             {
                 grid.ColumnDefinitions.Add(new C.ColumnDefinition { Width = new W.GridLength(widths[i],W.GridUnitType.Star) });
                 C.Grid.SetColumn(cells[i],i);
                 grid.Children.Add(cells[i]);
+            }
+            if(page==View.Programs && !State.JobRunning)
+            {
+                grid.SizeChanged+=(_,_)=>{
+                    bool narrow=grid.ActualWidth<690;
+                    grid.ColumnDefinitions[4].Width=narrow?new W.GridLength(0):new W.GridLength(widths[4],W.GridUnitType.Star);
+                    cells[4].Visibility=narrow?W.Visibility.Collapsed:W.Visibility.Visible;
+                };
             }
             return grid;
         }
@@ -521,70 +594,23 @@ public sealed partial class MainForm
                 };
                 Dock(name,box,C.Dock.Left);
             }
-            if (r.IconKey is {} key && State.IconsByKey.TryGetValue(key,out var bitmap))
-            {
-                if (!icons.TryGetValue(key,out var icon))
-                {
-                    using var stream = new MemoryStream();
-                    bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);
-                    stream.Position = 0;
-                    icon = icons[key] = BitmapSource(stream);
-                }
-                Dock(name,new C.Image { Source=icon, Width=24, Height=24, Margin=new W.Thickness(0,0,8,0) }, C.Dock.Left);
-            }
-            if (name.Children.OfType<C.Image>().Any()==false)
-            {
-                var placeholder=Glyph("grid",Muted,21);
-                placeholder.Margin=new W.Thickness(1,0,10,0);
-                Dock(name,placeholder,C.Dock.Left);
-            }
+            Dock(name,AppImage(r.Name,r.IconKey),C.Dock.Left);
             name.Children.Add(Text(r.Name,15));
-            var (status,color,dim) = owner.StatusOf(r);
-            if (dim) color = r.Status==RowStatus.Game ? (Theme.IsDark?Color.Plum:Color.SlateBlue) :
-                r.Status==RowStatus.SelfUpdating ? Green : Muted;
-            var pill = new C.Border { Child=Text(status,12,false,color), CornerRadius=new W.CornerRadius(12),
-                Background=Paint(color.Blend(Theme.P.Panel,0.12f)), Padding=new W.Thickness(8,3,8,3),
-                HorizontalAlignment=W.HorizontalAlignment.Left, Margin=new W.Thickness(0,0,6,0) };
+            var pill=StatusBadge(r);
             var line=Columns(name,Text(Value(r.Installed),14),Text(Available(r),14),pill,Text(Source(r),13));
             var row=Row(line,()=>Details(r));
             var grid=new C.Grid();
             row.Margin=new W.Thickness(0,0,38,0);
             grid.Children.Add(row);
-            var more=Button(Glyph("dots",Muted,18),()=>{
-                var pt=grid.PointToScreen(new W.Point(grid.ActualWidth-32,grid.ActualHeight));
-                owner.ShowModernMenu(r,new Point((int)pt.X,(int)pt.Y));
-            });
+            var more=Button(Glyph("dots",Muted,18),()=>Menu(r,grid));
             more.ToolTip=T("more_dsu");
             more.HorizontalAlignment=W.HorizontalAlignment.Right;
             more.BorderThickness=new W.Thickness(0);
             grid.Children.Add(more);
-            grid.MouseRightButtonUp+=(_,e)=>{owner.ShowModernMenu(r,Control.MousePosition);e.Handled=true;};
+            grid.MouseRightButtonUp+=(_,e)=>{Menu(r,grid,true);e.Handled=true;};
             return grid;
         }
         static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
-        public void Details(ProgramRow r)
-        {
-            var stack = new C.StackPanel();
-            void Add(C.Button b) { b.Margin = new W.Thickness(0,8,0,0); stack.Children.Add(b); }
-            Add(Button("×  "+T("card_close"),()=>drawer.Visibility=W.Visibility.Collapsed));
-            var title = Text(r.Name,21,true);
-            title.TextWrapping = W.TextWrapping.Wrap;
-            title.Margin = new W.Thickness(0,20,0,12);
-            stack.Children.Add(title);
-            stack.Children.Add(Text(r.App?.Publisher??""));
-            stack.Children.Add(Panel(Text(owner.StatusOf(r).text,14,true,Accent)));
-            stack.Children.Add(Panel(Text(T("col_installed")+"   "+Value(r.Installed)+"\n"+T("col_available")+"   "+Available(r)+"\n"+T("col_source")+"   "+Source(r))));
-            if (r.Item!=null) stack.Children.Add(Text(r.Item.Id));
-            if (owner.Checkable(r) && !Busy) Add(Button(T("menu_update"),async ()=>await owner.UpdateItems(new(){r.Item!}),true));
-            if (r.HasStoreLink) Add(Button(T("menu_store"),()=>SelfUpdate.OpenUrl(r.StoreUrl)));
-            if (r.Website is {} url) Add(Button(T("menu_site"),()=>SelfUpdate.OpenUrl(url)));
-            if(!Busy && r.App?.IsWingetSource!=true && (r.Item!=null || r.App?.SupportEnded!=true))
-                Add(Button(T("menu_check_one"),async ()=>await owner.CheckOne(r)));
-            Add(Button(T("more_dsu"),async ()=>await owner.OpenCard(r)));
-            drawer.Child = new C.ScrollViewer { Content = stack, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto };
-            drawer.Visibility = W.Visibility.Visible;
-        }
-
         static readonly string[] Sections = { "basic_dsu", "set_sources", "alerts_dsu", "sc_selfupd", "files_dsu" };
         int section;
 
@@ -609,15 +635,23 @@ public sealed partial class MainForm
             stack.Children.Add(head);
             return stack;
         }
-        static void Field(C.StackPanel stack,string label,W.FrameworkElement control)
+        static void Field(C.StackPanel stack,string label,W.FrameworkElement control,string? key=null)
         {
             var line=new C.DockPanel { Margin=new W.Thickness(0,12,0,12) };
             control.VerticalAlignment=W.VerticalAlignment.Center;
             Dock(line,control,C.Dock.Right);
-            var caption=Text(label,15);
+            var symbol=key switch { "s_interval"=>"clock","set_theme"=>"grid","set_lang"=>"info",
+                "s_auto" or "at_start"=>"refresh","set_autostart"=>"up",_=>"gear" };
+            Dock(line,Badge(symbol,Muted),C.Dock.Left);
+            var labels=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
+            var caption=Text(label,15,true);
             caption.TextWrapping=W.TextWrapping.Wrap;
             caption.Margin=new W.Thickness(0,0,12,0);
-            line.Children.Add(caption);
+            labels.Children.Add(caption);
+            var help=key switch { "s_interval"=>"interval_hint","s_auto"=>"auto_hint","at_start"=>"at_start_hint",
+                "set_theme"=>"theme_hint","set_lang"=>"lang_hint",_=>null };
+            if(help!=null) labels.Children.Add(Text(T(help),13,false,Muted));
+            line.Children.Add(labels);
             stack.Children.Add(line);
         }
         void Toggle(C.StackPanel stack,string key,bool value,Action<bool> set,bool enabled=true)
@@ -626,7 +660,7 @@ public sealed partial class MainForm
                 Style=(W.Style)Root.FindResource("DsuSwitch"), ToolTip=T(key) };
             W.Automation.AutomationProperties.SetName(toggle,T(key));
             toggle.Click+=(_,_)=>{ set(toggle.IsChecked==true); State.Settings.Save(); RenderRows(); };
-            Field(stack,T(key),toggle);
+            Field(stack,T(key),toggle,key);
         }
         void SettingsPage()
         {
@@ -635,7 +669,11 @@ public sealed partial class MainForm
             var labels=Sections;
             foreach (var index in Enumerable.Range(0,labels.Length))
             {
-                var tab=Button(T(labels[index]),()=>{section=index;scroll.ScrollToTop();RenderRows();},section==index);
+                var tab=Button(T(labels[index]),()=>{section=index;scroll.ScrollToTop();RenderRows();});
+                tab.Background=M.Brushes.Transparent;
+                tab.BorderThickness=new W.Thickness(0,0,0,section==index?3:0);
+                tab.BorderBrush=Blue;
+                if(section==index) { tab.Foreground=Paint(Accent); tab.FontWeight=W.FontWeights.SemiBold; }
                 tab.Margin=new W.Thickness(0,0,8,4);
                 tab.FontSize=14;
                 tabs.Children.Add(tab);
@@ -662,7 +700,7 @@ public sealed partial class MainForm
                     if (s.Theme==key) { choice.BorderBrush=Blue;choice.BorderThickness=new W.Thickness(2); }
                     line.Children.Add(choice);
                 }
-                Field(look,T("set_theme"),line);
+                Field(look,T("set_theme"),line,"set_theme");
                 if (Theme.IsDark!=(s.Theme=="dark" || s.Theme=="system" && Theme.WindowsAppsDark()))
                 {
                     var restart=Button(T("btn_restart"),owner.Restart,true);
@@ -676,7 +714,7 @@ public sealed partial class MainForm
                     var lang=new[]{"en","ro","ru"}[languages.SelectedIndex];
                     if(lang!=Lang)owner.BeginInvoke(new Action(()=>owner.SetLanguage(lang)));
                 };
-                Field(look,T("set_lang"),languages);
+                Field(look,T("set_lang"),languages,"set_lang");
                 var colors=new C.WrapPanel();
                 foreach (var key in Theme.NavKeys)
                 {
@@ -701,7 +739,8 @@ public sealed partial class MainForm
                 var hours=new C.ComboBox { ItemsSource=Enumerable.Range(1,168).ToArray(),Width=140,Padding=new W.Thickness(8),
                     SelectedIndex=Math.Clamp(s.CheckIntervalHours,1,168)-1,IsEnabled=s.AutoCheck&&!Busy };
                 hours.SelectionChanged+=(_,_)=>{ if(hours.SelectedItem is int n){s.CheckIntervalHours=n;s.Save();owner._tray.Reschedule();} };
-                Field(checks,T("s_interval"),hours);
+                Field(checks,T("s_interval"),hours,"s_interval");
+                Toggle(checks,"at_start",s.CheckAtStartup,v=>s.CheckAtStartup=v);
                 Toggle(checks,"set_autostart",s.AutoStart,v=>{s.AutoStart=v; Settings.ApplyAutoStart(v);});
                 content.Children.Add(Panel(checks,20));
                 var behavior=Block("gear",T("behavior_dsu"));
@@ -810,7 +849,7 @@ public sealed partial class MainForm
             content.Children.Clear();
             AboutPage(true);
             Root.UpdateLayout();
-            if(notices.Children.Count!=0 || content.Children.Count!=5) throw new InvalidOperationException("About layout");
+            if(notices.Children.Count!=0 || content.Children.Count!=6) throw new InvalidOperationException("About layout");
             VerifyLayout(theme,View.About,"-Latest");
         }
 
@@ -884,15 +923,29 @@ public sealed partial class MainForm
             banner.Margin=new W.Thickness(0,0,0,20);
             banner.Background=new M.LinearGradientBrush(Paint(Theme.P.Panel).Color,Paint(Theme.P.AccentSoft).Color,15);
             content.Children.Add(banner);
+            var description=Text(T("about_what"),15);
+            description.TextWrapping=W.TextWrapping.Wrap;
+            description.TextTrimming=W.TextTrimming.None;
+            description.LineHeight=22;
+            description.ToolTip=null;
+            description.Margin=new W.Thickness(4,0,4,18);
+            content.Children.Add(description);
             SelfPanel(previewLatest);
             var title=Text(T("links_dsu"),19,true);
             title.Margin=new W.Thickness(0,10,0,12);
             content.Children.Add(title);
-            foreach(var (key,path,icon) in new[]{("dsu_git","","grid"),("versions_dsu","/releases","clock")})
+            foreach(var (key,path) in new[]{("dsu_git",""),("versions_dsu","/releases")})
             {
                 var line=new C.DockPanel();
                 Dock(line,Text("↗",19,false,Muted),C.Dock.Right);
-                line.Children.Add(Caption(icon,T(key),path==""?Theme.P.Text:Accent));
+                if(path=="")
+                {
+                    Dock(line,new System.Windows.Shapes.Path { Data=(M.Geometry)Root.FindResource("GitHubMark"),
+                        Fill=Paint(Theme.P.Text),Stretch=M.Stretch.Uniform,Width=23,Height=23,
+                        Margin=new W.Thickness(0,0,10,0) },C.Dock.Left);
+                    line.Children.Add(Text(T(key),15,true));
+                }
+                else line.Children.Add(Caption("clock",T(key),Accent));
                 var link=Button(line,()=>SelfUpdate.OpenUrl("https://github.com/dimexmd/DSU"+path));
                 link.HorizontalContentAlignment=W.HorizontalAlignment.Stretch;
                 link.Padding=new W.Thickness(18,10,18,10);

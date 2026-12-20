@@ -88,8 +88,8 @@ public sealed partial class MainForm
             scanLayer.Visibility=W.Visibility.Visible;
             var body=new C.DockPanel();
             scanLayer.Children.Add(Panel(body,14));
-            var top=new C.DockPanel { Margin=new W.Thickness(4,0,4,12) };
-            var dial=new C.Grid { Width=120,Height=120,Margin=new W.Thickness(0,0,20,0) };
+            var top=new C.StackPanel { Margin=new W.Thickness(4,0,4,12) };
+            var dial=new C.Grid { Width=136,Height=136,Margin=new W.Thickness(0,0,0,10) };
             dial.Children.Add(new System.Windows.Shapes.Ellipse { Stroke=Paint(Theme.P.Border),StrokeThickness=8 });
             ring.StrokeThickness=8;
             ring.Stroke=Paint(done && report.HasErrors ? Orange : done && !report.Cancelled ? Green : Accent);
@@ -111,17 +111,19 @@ public sealed partial class MainForm
             }
             numbers.HorizontalAlignment=W.HorizontalAlignment.Center;
             dial.Children.Add(numbers);
-            Dock(top,dial,C.Dock.Left);
+            top.Children.Add(dial);
             scanAction=Button(T(done?"nav_programs":"scan_stop"),()=>{
                 if(done) DismissScan();
                 else { State.StopCheck(); UpdateScan(); }
             },true);
             scanAction.VerticalAlignment=W.VerticalAlignment.Center;
-            Dock(top,scanAction,C.Dock.Right);
-            var info=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center,Margin=new W.Thickness(0,0,10,0) };
+            scanAction.HorizontalAlignment=W.HorizontalAlignment.Right;
+            scanAction.Margin=new W.Thickness(0,8,0,0);
+            Dock(body,scanAction,C.Dock.Bottom);
+            var info=new C.WrapPanel { HorizontalAlignment=W.HorizontalAlignment.Center };
             stageLabel.TextWrapping=W.TextWrapping.Wrap;
             info.Children.Add(stageLabel);
-            found.Margin=new W.Thickness(0,6,0,6);
+            found.Margin=new W.Thickness(18,6,18,6);
             info.Children.Add(found);
             info.Children.Add(elapsed);
             top.Children.Add(info);
@@ -136,8 +138,19 @@ public sealed partial class MainForm
                 sourceRows[key]=(badge,label);
                 Dock(line,badge,C.Dock.Right);
                 var icon=key switch { "s_store"=>"grid","s_nv"=>"gear","s_wu"=>"refresh","s_web"=>"search","scan_custom"=>"folder","s_choco"=>"doc",_=>"down" };
-                line.Children.Add(Caption(icon,T(key),Theme.P.Text));
-                sources.Children.Add(Panel(line,9));
+                var tint=key switch { "s_nv"=>Green,"s_store"=>Accent,"s_choco"=>Orange,"s_wu"=>Accent,_=>Muted };
+                var product=key switch { "s_store"=>"Microsoft Store", "s_nv"=>"NVIDIA App",
+                    "s_winget"=>"App Installer", "s_choco"=>"Chocolatey", _=>null };
+                var app=product==null?null:State.Apps.FirstOrDefault(a=>a.Name.Equals(product,StringComparison.OrdinalIgnoreCase));
+                if(app!=null && State.IconsByKey.ContainsKey(app.Key)) Dock(line,AppImage(app.Name,app.Key,28),C.Dock.Left);
+                else
+                {
+                    var mark=Badge(icon,tint);
+                    mark.Width=mark.Height=28;
+                    Dock(line,mark,C.Dock.Left);
+                }
+                line.Children.Add(Text(T(key),15,true));
+                sources.Children.Add(Panel(line,6));
             }
             body.Children.Add(new C.ScrollViewer { Content=sources, VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto });
             if(Root.IsLoaded) scanTimer.Start();
@@ -158,7 +171,7 @@ public sealed partial class MainForm
             if (Root.IsLoaded && !scanTimer.IsEnabled) scanTimer.Start();
             int total=report.Sources.Count, count=report.Completed;
             numbers.Text=total==0 ? report.Clock.Elapsed.ToString(@"mm\:ss") : $"{count} / {total}";
-            double length= Math.PI*(120-8)/8;
+            double length= Math.PI*(136-8)/8;
             double fraction=total==0 ? finished && !report.Cancelled ? 1 : 0 : (double)count/total;
             ring.StrokeDashArray= new M.DoubleCollection { length*fraction, length };
             ring.Visibility=fraction==0 ? W.Visibility.Hidden : W.Visibility.Visible;

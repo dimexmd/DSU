@@ -1733,14 +1733,6 @@ public sealed partial class MainForm : Form
 
     ProgramRow? _modernMenuRow;
 
-    void ShowModernMenu(ProgramRow row, Point point)
-    {
-        if (_selfUpdating) return;
-        _modernMenuRow = row;
-        try { _menu.Show(point); }
-        finally { _modernMenuRow = null; }
-    }
-
     void BuildContextMenu(System.ComponentModel.CancelEventArgs e)
     {
         _menu.Items.Clear();
@@ -2149,7 +2141,7 @@ public sealed partial class MainForm : Form
         interval.ValueChanged += (_, _) => { s.CheckIntervalHours = (int)interval.Value; s.Save(); _tray.Reschedule(); };
         var intervalRow = new SRow(Loc.T("s_interval"), null, interval);
         intervalRow.Dim(!s.AutoCheck);
-        chk.Add(Tog(Loc.T("s_auto"), Loc.T("s_auto_d"), s.AutoCheck, v =>
+        chk.Add(Tog(Loc.T("s_auto"), Loc.T("auto_hint"), s.AutoCheck, v =>
         {
             s.AutoCheck = v;
             interval.Enabled = v;
@@ -2157,6 +2149,7 @@ public sealed partial class MainForm : Form
             _tray.Reschedule();
         }));
         chk.Add(intervalRow);
+        chk.Add(Tog(Loc.T("at_start"), Loc.T("at_start_hint"), s.CheckAtStartup, v => s.CheckAtStartup = v));
         chk.Add(Tog(Loc.T("set_notify"), null, s.NotifyOnUpdates, v => s.NotifyOnUpdates = v));
         chk.Add(Tog(Loc.T("set_autostart"), null, s.AutoStart, v => { s.AutoStart = v; Settings.ApplyAutoStart(v); }));
         var closeKeys = new[] { "ask", "exit" };
