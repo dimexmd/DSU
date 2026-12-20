@@ -77,6 +77,7 @@ public sealed partial class MainForm
                 if (view == View.Settings) shell.VerifySettings(theme);
                 if (view == View.About) shell.VerifyAbout(theme);
             }
+            shell.VerifySearch(theme);
             shell.VerifyCancellation(theme);
             shell.VerifyUpdate(theme);
             shell.CheckPrograms(new() { form._rows.Single(r=>r.Name=="7-Zip") },theme);
@@ -94,7 +95,8 @@ public sealed partial class MainForm
         readonly C.DockPanel layout = new();
         readonly C.StackPanel nav = new(), content = new(), notices = new();
         readonly C.Primitives.UniformGrid tiles = new() { Rows = 1, Columns = 7 };
-        readonly C.TextBox search = new() { Width = 165, Padding = new W.Thickness(8,6,8,6) };
+        readonly C.TextBox search = new();
+        readonly C.Button clearSearch;
         readonly C.ScrollViewer scroll = new() { VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto };
         readonly C.TextBlock progress = new();
         readonly C.ProgressBar bar = new() { Height = 4 };
@@ -134,6 +136,20 @@ public sealed partial class MainForm
             return line;
         }
 
+        public void VerifySearch(string theme)
+        {
+            var total=counts[0].Text;
+            search.Text="7-Zip";
+            Root.UpdateLayout();
+            if(!clearSearch.IsVisible || hint.IsVisible || counts[0].Text!="1/"+total)
+                throw new InvalidOperationException("Search filter failed");
+            VerifyLayout(theme,View.Programs,"-Search");
+            clearSearch.RaiseEvent(new W.RoutedEventArgs(C.Button.ClickEvent));
+            Root.UpdateLayout();
+            if(search.Text.Length!=0 || clearSearch.IsVisible || !hint.IsVisible || counts[0].Text!=total)
+                throw new InvalidOperationException("Clear search failed");
+        }
+
         public void VerifyLayout(string theme, View view, string suffix = "")
         {
             if (Root.ActualWidth < 500 || Root.ActualHeight < 300) throw new InvalidOperationException("Empty WPF host");
@@ -141,7 +157,7 @@ public sealed partial class MainForm
             {
                 double top=nav.TranslatePoint(new W.Point(),Root).Y;
                 double bottom=tiles.TranslatePoint(new W.Point(0,tiles.ActualHeight),Root).Y;
-                if (Math.Abs(top-bottom)>1 || tiles.Children.Count!=7 || !hint.IsVisible)
+                if (Math.Abs(top-bottom)>1 || tiles.Children.Count!=7 || hint.IsVisible!=(search.Text.Length==0))
                     throw new InvalidOperationException("Dashboard layout failed");
                 var latest=owner._rows.Single(r=>r.Name=="7-Zip");
                 if (Available(latest)!="26.06" || Source(latest)!="winget") throw new InvalidOperationException("Missing catalog data");
@@ -226,7 +242,16 @@ public sealed partial class MainForm
             search.Padding = new W.Thickness(32,8,8,8);
             find.VerticalAlignment=W.VerticalAlignment.Center;
             find.Margin=new W.Thickness(8,0,12,0);
-            find.Children.Add(new C.Border { Child=search,Background=Paint(Theme.P.Panel),BorderBrush=Paint(Theme.P.Border),BorderThickness=new W.Thickness(1),CornerRadius=new W.CornerRadius(7),Padding=new W.Thickness(3) });
+            clearSearch=Button(Glyph("close",Muted,18),()=>{ search.Clear(); search.Focus(); });
+            clearSearch.Visibility=W.Visibility.Collapsed;
+            clearSearch.Width=clearSearch.Height=28;
+            clearSearch.VerticalAlignment=W.VerticalAlignment.Center;
+            clearSearch.Padding=new W.Thickness(0);
+            clearSearch.BorderThickness=new W.Thickness(0);
+            var input=new C.DockPanel { Width=165 };
+            Dock(input,clearSearch,C.Dock.Right);
+            input.Children.Add(search);
+            find.Children.Add(new C.Border { Child=input,Background=Paint(Theme.P.Panel),BorderBrush=Paint(Theme.P.Border),BorderThickness=new W.Thickness(1),CornerRadius=new W.CornerRadius(7),Padding=new W.Thickness(3) });
             var lens=Glyph("search",Muted,17);
             lens.HorizontalAlignment=W.HorizontalAlignment.Left;
             lens.Margin=new W.Thickness(10,0,0,0);
@@ -235,7 +260,17 @@ public sealed partial class MainForm
             hint.Margin=new W.Thickness(36,0,4,0);
             hint.IsHitTestVisible=false;
             find.Children.Add(hint);
-            search.TextChanged += (_,_) => { DismissScan(); drawer.Visibility=W.Visibility.Collapsed; hint.Visibility=search.Text.Length==0?W.Visibility.Visible:W.Visibility.Collapsed; scroll.ScrollToTop(); RefreshTiles(); RenderRows(); };
+            search.TextChanged += (_,_) =>
+            {
+                bool empty=search.Text.Length==0;
+                hint.Visibility=empty?W.Visibility.Visible:W.Visibility.Collapsed;
+                clearSearch.Visibility=empty?W.Visibility.Collapsed:W.Visibility.Visible;
+                DismissScan();
+                drawer.Visibility=W.Visibility.Collapsed;
+                scroll.ScrollToTop();
+                RefreshTiles();
+                RenderRows();
+            };
             Root.Children.Add(drawer);
             drawer.Background = Paint(Theme.P.Panel);
             drawer.BorderBrush = Paint(Theme.P.Border);
@@ -281,6 +316,8 @@ public sealed partial class MainForm
             header.Children.Clear();
             hint.Text=T("search");
             search.ToolTip=hint.Text;
+            clearSearch.ToolTip=T("search_clear");
+            W.Automation.AutomationProperties.SetName(clearSearch,T("search_clear"));
             notices.Children.Clear();
             tiles.Children.Clear();
             foreach (var v in Enum.GetValues<View>())
@@ -332,7 +369,7 @@ public sealed partial class MainForm
                     tiles.Children.Add(tile);
                 }
             }
-            search.IsEnabled=!State.Checking;
+            find.IsEnabled=!State.Checking;
             tiles.IsEnabled=!State.Checking;
             var heading=page==View.Programs ? State.Checking ? T("sub_checking") : owner._title.Text : T(Pages[(int)page]);
             var title=new C.DockPanel();
