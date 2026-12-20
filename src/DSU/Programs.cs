@@ -64,9 +64,14 @@ public sealed class ProgramRow
         ? "ms-windows-store://pdp/?PFN=" + Uri.EscapeDataString(family)
         : Item?.Source == Winget.Store ? "ms-windows-store://pdp/?ProductId=" + Uri.EscapeDataString(Item.Id)
         : "ms-windows-store://downloadsandupdates";
-    public string StoreLookupUrl => !string.IsNullOrWhiteSpace(App?.PackageFamilyName) || Item?.Source == Winget.Store
-        ? StoreUrl
-        : "ms-windows-store://search/?query=" + Uri.EscapeDataString(Name);
+    public bool HasStoreLink => StorePage || Item?.Source == Winget.Store ||
+        (App is { Scope: InstallScope.Store, IsWingetSource: false, RetiredStoreApp: false } &&
+         !string.IsNullOrWhiteSpace(App.PackageFamilyName));
+    public string? Website => !HasStoreLink &&
+        (string.Equals(Item?.Id, "Anthropic.Claude", StringComparison.OrdinalIgnoreCase) ||
+         (Item == null && Name.Equals("Claude", StringComparison.OrdinalIgnoreCase) &&
+          App?.Publisher?.StartsWith("Anthropic", StringComparison.OrdinalIgnoreCase) == true))
+        ? "https://claude.ai/download" : WebUrl;
     public string? WebUrl { get; init; }
     /// <summary>Direct link to the official installer (NVIDIA driver).</summary>
     public string? DownloadUrl { get; init; }
