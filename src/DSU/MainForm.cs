@@ -667,8 +667,8 @@ public sealed class MainForm : Form
         _list.ClientSizeChanged += (_, _) => FitProgramColumns();
         _list.ColumnClick += (_, e) =>
         {
-            if (e.Column == _chkColumn) ToggleAllChecks();
-            else if (e.Column == 3 && _view == View.Programs && _filter == Filter.All) ShowStatusFilter();
+            if (e.Column == _chkColumn) { if (_filter != Filter.Other) ToggleAllChecks(); }
+            else if (e.Column == 3 && _view == View.Programs && HasStatusFilter) ShowStatusFilter();
             else if (e.Column != _btnColumn && e.Column != _moreColumn) SortBy(e.Column);
         };
         // "Обновить" button inside each row (last column), drawn by us.
@@ -686,18 +686,19 @@ public sealed class MainForm : Form
             }
             if (_view == View.Programs && e.ColumnIndex == _chkColumn)
             {
+                if (_filter == Filter.Other) return;
                 var acts = _state.Actionable.ToList();
                 bool all = acts.Count > 0 && acts.All(i => !_unchecked.Contains(i.Id));
                 DrawBox(g, e.Bounds, all ? 1 : acts.Count > 0 ? 0 : -1);
                 return;
             }
-            bool statusCol = _view == View.Programs && e.ColumnIndex == 3 && _filter == Filter.All;
+            bool statusCol = _view == View.Programs && e.ColumnIndex == 3 && HasStatusFilter;
             var tr = new Rectangle(e.Bounds.X + LogicalToDeviceUnits(6), e.Bounds.Y,
                 e.Bounds.Width - LogicalToDeviceUnits(statusCol ? 30 : 10), e.Bounds.Height);
             TextRenderer.DrawText(g, e.Header?.Text ?? "", _list.Font, tr, p.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             if (!statusCol) return;
-            bool on = _hiddenStatuses.Count > 0;
+            bool on = ActiveHiddenStatuses.Count > 0;
             int w = LogicalToDeviceUnits(11), h = LogicalToDeviceUnits(7);
             int x = e.Bounds.Right - LogicalToDeviceUnits(10) - w, y = e.Bounds.Y + (e.Bounds.Height - h) / 2;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -963,7 +964,9 @@ public sealed class MainForm : Form
             var c = _cards[f];
             var rows = RowsFor(f);
             int total = rows.Count();
-            c.Number = searching ? $"{rows.Count(M)}/{total}" : total.ToString();
+            var excluded = f == Filter.Other ? _hiddenOther : f == Filter.All ? _hiddenStatuses : null;
+            c.Number = searching || excluded is { Count: > 0 }
+                ? $"{rows.Count(r => M(r) && excluded?.Contains(r.Status) != true)}/{total}" : total.ToString();
             c.Caption = Loc.T(key);
             c.Active = _filter == f;
             c.Invalidate();
@@ -1054,35 +1057,50 @@ public sealed class MainForm : Form
     IEnumerable<ProgramRow> RowsFor(Filter filter) =>
         filter == Filter.All ? _rows : _rows.Where(r => Category(r) == filter);
 
+    readonly HashSet<RowStatus> _hiddenOther = new();
+    bool HasStatusFilter => _filter is Filter.All or Filter.Other;
+    HashSet<RowStatus> ActiveHiddenStatuses => _filter == Filter.Other ? _hiddenOther : _hiddenStatuses;
+
     void ShowStatusFilter()
     {
+        var hidden = ActiveHiddenStatuses;
+        bool bulk = false;
+        void ApplyFilter()
+        {
+            if (hidden == _hiddenStatuses) SaveStatusFilter();
+            RefreshAll();
+            InvalidateHeader();
+        }
         var menu = new ContextMenuStrip { ShowCheckMargin = true, ShowImageMargin = false };
         IEnumerable<ProgramRow> tab = RowsFor(_filter);
         var counts = tab.GroupBy(r => r.Status).ToDictionary(g => g.Key, g => g.Count());
         foreach (var (st, key) in StatusChoices)
         {
             if (!counts.TryGetValue(st, out var n)) continue;   // only statuses that exist in the list
-            var it = new ToolStripMenuItem($"{Loc.T(key)}  ({n})") { CheckOnClick = true, Checked = !_hiddenStatuses.Contains(st), Tag = st };
+            var it = new ToolStripMenuItem($"{Loc.T(key)}  ({n})") { CheckOnClick = true, Checked = !hidden.Contains(st), Tag = st };
             it.CheckedChanged += (_, _) =>
             {
-                if (it.Checked) _hiddenStatuses.Remove(st); else _hiddenStatuses.Add(st);
-                SaveStatusFilter();
-                RefreshList();
-                InvalidateHeader();
+                if (it.Checked) hidden.Remove(st); else hidden.Add(st);
+                if (!bulk) ApplyFilter();
             };
             menu.Items.Add(it);
         }
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Loc.T("flt_show_all"), null, (_, _) =>
+        void SetAll(bool visible)
         {
-            _hiddenStatuses.Clear();
-            foreach (var mi in menu.Items.OfType<ToolStripMenuItem>()) if (mi.CheckOnClick) mi.Checked = true;
-            SaveStatusFilter();
-        });
-        menu.Items.Add(Loc.T("flt_hide_all"), null, (_, _) =>
-        {
-            foreach (var mi in menu.Items.OfType<ToolStripMenuItem>()) if (mi.CheckOnClick) mi.Checked = false;
-        });
+            bulk = true;
+            hidden.Clear();
+            foreach (var mi in menu.Items.OfType<ToolStripMenuItem>())
+            {
+                if (mi.Tag is not RowStatus status) continue;
+                mi.Checked = visible;
+                if (!visible) hidden.Add(status);
+            }
+            bulk = false;
+            ApplyFilter();
+        }
+        menu.Items.Add(Loc.T("flt_show_all"), null, (_, _) => SetAll(true));
+        menu.Items.Add(Loc.T("flt_hide_all"), null, (_, _) => SetAll(false));
         // stay open while ticking; close on click outside
         menu.Closing += (_, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
         menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));
@@ -1302,10 +1320,10 @@ public sealed class MainForm : Form
         {
             case View.Programs:
                 IEnumerable<ProgramRow> list = RowsFor(_filter);
-                // the status filter works only on the "Все" tab
-                bool statusFilter = _filter == Filter.All;
-                foreach (var pr in list.Where(x => Match(x.Name) && !(statusFilter && _hiddenStatuses.Contains(StatusGroup(x))))
-                             .OrderBy(x => x.SortGroup).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                foreach (var pr in list.Where(x => Match(x.Name) && !(HasStatusFilter && ActiveHiddenStatuses.Contains(StatusGroup(x))))
+                             .OrderBy(x => x.SortGroup)
+                             .ThenBy(x => _filter == Filter.Other ? x.Status : default)
+                             .ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var (status, color, dim) = StatusOf(pr);
                     var source = pr.SourceText ?? Choco.SourceName(pr.Item?.Source) ?? (pr.Status == RowStatus.Latest ? "winget" : "");
@@ -1315,6 +1333,11 @@ public sealed class MainForm : Form
                     // up to date: the latest available version is the installed one
                     var avail = pr.Available.Length == 0 && pr.Status == RowStatus.Latest ? pr.Installed : pr.Available;
                     if (pr.Status is (RowStatus.Store or RowStatus.Retired) && avail.Length == 0) avail = "—";
+                    if (_filter == Filter.Other)
+                    {
+                        dim = false;
+                        if (pr.Status == RowStatus.Game) color = Accent;
+                    }
                     var row = new ListViewItem(new[] { pr.Name, pr.Installed, avail, status, source, "", "", "" })
                     {
                         Tag = pr,
@@ -1555,7 +1578,7 @@ public sealed class MainForm : Form
         if (e.ColumnIndex == _chkColumn && e.Item?.Tag is ProgramRow cr)
         {
             using (var bg = new SolidBrush(RowBack(e))) g.FillRectangle(bg, e.Bounds);
-            // every row has a box; only rows with an update can be ticked, the rest are gray (disabled)
+            if (_filter == Filter.Other) return;
             DrawBox(g, e.Bounds, !Checkable(cr) ? -1 : _unchecked.Contains(cr.Item!.Id) ? 0 : 1);
             return;
         }
