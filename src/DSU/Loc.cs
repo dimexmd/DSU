@@ -37,6 +37,7 @@ public static class Loc
         ["s_winget_d"] = ("main software catalog", "основной каталог программ", "catalogul principal de programe"),
         ["s_store"] = ("Microsoft Store", "Microsoft Store", "Microsoft Store"),
         ["btn_store"] = ("Store ↗", "Store ↗", "Store ↗"),
+        ["menu_check_store"] = ("Check in Microsoft Store", "Проверить в Microsoft Store", "Verifică în Microsoft Store"),
         ["menu_store"] = ("Open in Microsoft Store", "Открыть в Microsoft Store", "Deschide în Microsoft Store"),
         ["store_manual"] = ("No direct update found. Check Microsoft Store.", "Прямое обновление не найдено. Проверьте Microsoft Store.", "Nu s-a găsit o actualizare directă. Verificați Microsoft Store."),
         ["store_disabled"] = ("Microsoft Store checks are disabled", "Проверка Microsoft Store отключена", "Verificarea Microsoft Store este dezactivată"),

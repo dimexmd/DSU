@@ -14,6 +14,7 @@ Portable Windows app that finds installed programs and keeps them up to date.
 - Installs updates one at a time; if another installation is running (code 1618) it waits and retries.
 - All programs includes ignored entries. The sidebar, footer and cards count the same program rows. Other groups self-updating apps, games, Store-managed apps and components.
 - Programs that update themselves (Claude, Chrome, Edge…) can show a newer version under Other. DSU excludes them from manual updates and the update count while self-updating mode is enabled.
+- Right-click a self-updating app and select “Check in Microsoft Store” to open its listing or search the Store by name if no Store ID is available.
 - Plain-language errors and an update log.
 - Tray icon, scheduled checks, notifications, EN / RO / RU.
 - Updates itself from the releases of this repository.

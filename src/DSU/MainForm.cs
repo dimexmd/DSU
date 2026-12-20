@@ -1768,7 +1768,11 @@ public sealed class MainForm : Form
             }).Enabled = !busy;
         if (first.DownloadUrl is { } dlUrl)
             _menu.Items.Add(Loc.T("menu_nv_download"), null, (_, _) => SelfUpdate.OpenUrl(dlUrl));
-        if (first.StorePage || first.Item?.Source == Winget.Store)
+        bool selfUpdating = first.Status is RowStatus.SelfUpdate or RowStatus.SelfUpdating ||
+            (first.Item is { } item ? _state.IsSelfUpdating(item.Id, item.Name) : Classifier.IsSelfUpdatingName(first.Name));
+        if (rowsSel.Count == 1 && selfUpdating)
+            _menu.Items.Add(Loc.T("menu_check_store"), null, (_, _) => SelfUpdate.OpenUrl(first.StoreLookupUrl));
+        else if (first.StorePage || first.Item?.Source == Winget.Store)
             _menu.Items.Add(Loc.T("menu_store"), null, (_, _) => SelfUpdate.OpenUrl(first.StoreUrl));
         if (first.WebUrl is { } siteUrl)
             _menu.Items.Add(Loc.T(first.SourceText == AppState.NvidiaSource ? "menu_nv_page" : "menu_site"), null, (_, _) => SelfUpdate.OpenUrl(siteUrl));
