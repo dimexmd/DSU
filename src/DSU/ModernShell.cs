@@ -194,11 +194,11 @@ public sealed partial class MainForm
             VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis,
             Foreground = Paint(color ?? Theme.P.Text), ToolTip = s
         };
-        static C.Button Button(object label, Action action, bool primary = false)
+        static C.Button Button(object label, Action? action = null, bool primary = false)
         {
             var btn = new C.Button { Content = label, Background = primary ? Blue : Paint(Theme.P.Panel),
                 BorderBrush = primary ? Blue : Paint(Theme.P.Border), Foreground = primary ? M.Brushes.White : Paint(Theme.P.Text) };
-            btn.Click += (_,_) => action();
+            if (action != null) btn.Click += (_,_) => action();
             return btn;
         }
         static void Dock(C.DockPanel p, W.UIElement child, C.Dock side)
@@ -312,11 +312,43 @@ public sealed partial class MainForm
             };
         }
         readonly C.DockPanel header = new();
+        readonly C.Border jobNotice = new() { Visibility = W.Visibility.Collapsed };
+
+        public void ShowJobResult(List<UpdateItem> done, List<UpdateItem> failed, string summary)
+        {
+            var color = failed.Count == 0 ? Green : Red;
+            if (done.Count == 1 && failed.Count == 0 && done[0] is { Current.Length: > 0, Available.Length: > 0 } item)
+                summary = $"{T("done_title")} — {item.Name}   {item.Current} → {item.Available}";
+
+            var line = new C.DockPanel();
+            void Dismiss() => jobNotice.Visibility = W.Visibility.Collapsed;
+            var close = Button("×", Dismiss);
+            close.ToolTip = T("card_close");
+            W.Automation.AutomationProperties.SetName(close, T("card_close"));
+            Dock(line, close, C.Dock.Right);
+            var log = Button(T("btn_log"), () => { Dismiss(); Navigate(View.Log); });
+            log.Margin = new W.Thickness(10,0,8,0);
+            Dock(line, log, C.Dock.Right);
+            var message = Text((failed.Count == 0 ? "✓  " : "⚠  ") + summary, 15, true, color);
+            message.TextWrapping = W.TextWrapping.Wrap;
+            message.VerticalAlignment = W.VerticalAlignment.Center;
+            line.Children.Add(message);
+            jobNotice.Child = line;
+            jobNotice.Background = Paint(Theme.P.Panel);
+            jobNotice.BorderBrush = Paint(color);
+            jobNotice.BorderThickness = new W.Thickness(4,1,1,1);
+            jobNotice.CornerRadius = new W.CornerRadius(7);
+            jobNotice.Margin = new W.Thickness(0,4,0,8);
+            jobNotice.Padding = new W.Thickness(12,7,8,7);
+            jobNotice.Visibility = W.Visibility.Visible;
+        }
+
         C.DockPanel Body()
         {
             var body = new C.DockPanel();
             Dock(body,header,C.Dock.Top);
             Dock(body,tiles,C.Dock.Top);
+            Dock(body,jobNotice,C.Dock.Top);
             Dock(body,notices,C.Dock.Top);
             Dock(body,fixedRows,C.Dock.Top);
             Dock(body,columnBar,C.Dock.Top);
@@ -481,6 +513,7 @@ public sealed partial class MainForm
         C.TextBlock? headingText;
         public void Progress()
         {
+            if (State.JobRunning) jobNotice.Visibility = W.Visibility.Collapsed;
             if(page==View.Programs && headingText!=null)
             {
                 if(State.Checking) headingText.Text=T("sub_checking");
@@ -711,7 +744,8 @@ public sealed partial class MainForm
             var grid=new C.Grid();
             row.Margin=new W.Thickness(0,0,38,0);
             grid.Children.Add(row);
-            var more=Button(Glyph("dots",Muted,18),()=>Menu(r,grid));
+            var more=Button(Glyph("dots",Muted,18));
+            more.Click+=(_,_)=>Menu(r,more);
             more.ToolTip=T("more_dsu");
             more.HorizontalAlignment=W.HorizontalAlignment.Right;
             more.BorderThickness=new W.Thickness(0);

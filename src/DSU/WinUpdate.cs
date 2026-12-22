@@ -26,6 +26,8 @@ public static class WinUpdate
         dynamic searcher = session.CreateUpdateSearcher();
         searcher.Online = true;
         dynamic result = searcher.Search("IsInstalled=0 and Type='Driver' and IsHidden=0");
+        // Never cache an incomplete or failed search as a day without driver updates.
+        if ((int)result.ResultCode != 2) throw new InvalidOperationException("Windows Update search incomplete");
         int n = result.Updates.Count;
         for (int i = 0; i < n; i++)
         {

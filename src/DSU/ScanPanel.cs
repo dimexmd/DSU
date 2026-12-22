@@ -54,6 +54,11 @@ public sealed partial class MainForm
 
         void SetupScanLayer()
         {
+            progress.ToolTipOpening += (_,_) =>
+            {
+                if (!Busy && State.Report is { } report && page == View.Programs)
+                    progress.ToolTip = progress.Text + Environment.NewLine + report.Timings();
+            };
             scanTimer.Tick += (_,_)=>UpdateScan();
             Root.Unloaded += (_,_)=>scanTimer.Stop();
             Root.Loaded += (_,_)=>UpdateScan();
@@ -164,6 +169,12 @@ public sealed partial class MainForm
                 if(shown!=null) HideScan();
                 return;
             }
+            // A late driver search must not cover the newly available application list.
+            if (!State.Checking && report.DriversPending)
+            {
+                if (shown != null) DismissScan();
+                return;
+            }
             if (!State.Checking && shown!=report) return;
             bool done = !State.Checking;
             if (shown!=report || finished!=done) ShowReport(report,done);
@@ -194,7 +205,8 @@ public sealed partial class MainForm
                     ScanStatus.Skipped=>("scan_skip",Muted),
                     _=>("st_Queued",Muted)
                 };
-                label.Text=T(text);
+                label.Text=status is ScanStatus.Cached or ScanStatus.Skipped or ScanStatus.Pending
+                    ? T(text) : $"{report.Duration(key)}   ·   {T(text)}";
                 label.Foreground=Paint(color);
                 badge.Background=Paint(color.Blend(Theme.P.Panel,.12f));
             }

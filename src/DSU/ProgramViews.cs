@@ -18,9 +18,17 @@ public sealed partial class MainForm
         C.ContextMenu ProgramMenu(ProgramRow row,W.FrameworkElement target,bool mouse)
         {
             var menu=new C.ContextMenu { PlacementTarget=target,
-                Placement=mouse?C.Primitives.PlacementMode.MousePoint:C.Primitives.PlacementMode.Bottom,
+                Placement=mouse?C.Primitives.PlacementMode.MousePoint:C.Primitives.PlacementMode.Custom,
                 Background=Paint(Theme.P.Panel),Foreground=Paint(Theme.P.Text),BorderBrush=Paint(Theme.P.Border),
                 FontSize=14,Padding=new W.Thickness(5) };
+            if (!mouse)
+                menu.CustomPopupPlacementCallback = (popup, button, _) => new[]
+                {
+                    new C.Primitives.CustomPopupPlacement(new W.Point(button.Width-popup.Width, button.Height),
+                        C.Primitives.PopupPrimaryAxis.Horizontal),
+                    new C.Primitives.CustomPopupPlacement(new W.Point(button.Width-popup.Width, -popup.Height),
+                        C.Primitives.PopupPrimaryAxis.Horizontal)
+                };
             // Share the command definitions and eligibility checks with the classic shell.
             owner._modernMenuRow=row;
             try { owner.BuildContextMenu(new System.ComponentModel.CancelEventArgs()); }

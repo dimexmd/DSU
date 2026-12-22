@@ -9,7 +9,7 @@
     <AssemblyName>DSU</AssemblyName>
     <RootNamespace>DSU</RootNamespace>
     <UseWPF>true</UseWPF>
-    <Version>2.0.2</Version>
+    <Version>2.0.3</Version>
     <Product>DIMEX Software Updater</Product>
     <AssemblyTitle>DIMEX Software Updater</AssemblyTitle>
     <Company>DIMEX</Company>

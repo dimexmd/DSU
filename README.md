@@ -1,5 +1,11 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0.3
+
+The WPF interface keeps the installation result visible until dismissed or the next installation starts. The actions menu opens next to the ellipsis button.
+
+Windows Update searches for drivers alongside application checks. You can use the program list while Windows finishes. DSU caches successful driver searches on this PC for 24 hours and clears the cache after a driver installation. Hover over the status line to review source times. Sources can run in parallel, so their times may add up to more than the overall application check.
+
 ## 2.0.2
 
 - Updates includes newer versions of self-updating apps. These stay outside bulk installation. Use the arrows in All Programs to reorder groups in WPF.

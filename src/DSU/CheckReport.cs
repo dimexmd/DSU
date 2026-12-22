@@ -26,18 +26,54 @@ internal sealed class CheckReport
         if (s.SourceWinUpdate) Sources.Add("s_wu", ScanStatus.Pending);
     }
 
-    public void Set(string key, ScanStatus status)
+    readonly Dictionary<string, Stopwatch> timers = new();
+    public bool DriversPending => Sources.GetValueOrDefault("s_wu") == ScanStatus.Running;
+
+    public string Duration(string key)
     {
-        if (Sources.TryGetValue(key, out var old) && old != ScanStatus.Error)
-            Sources[key] = status;
+        if (!timers.TryGetValue(key, out var timer)) return "—";
+        var elapsed = timer.Elapsed;
+        return elapsed.TotalSeconds < 1 ? "< 00:01" : elapsed.ToString(@"mm\:ss");
     }
 
-    public void Finish()
+    public string Timings() => string.Join(Environment.NewLine, Sources.Select(pair =>
+        Loc.T(pair.Key) + "   " + (pair.Value switch
+        {
+            ScanStatus.Cached => Loc.T("scan_cached"),
+            ScanStatus.Skipped => Loc.T("scan_skip"),
+            ScanStatus.Error => Loc.T("res_fail") + "  " + Duration(pair.Key),
+            ScanStatus.Stopped => Loc.T("scan_cancelled") + "  " + Duration(pair.Key),
+            ScanStatus.Running => Loc.T("sub_checking") + "  " + Duration(pair.Key),
+            _ => Duration(pair.Key)
+        })));
+
+    public void Pause(string key)
+    {
+        if (timers.TryGetValue(key, out var timer)) timer.Stop();
+    }
+
+    public void Set(string key, ScanStatus status)
+    {
+        if (!Sources.TryGetValue(key, out var old) || old is ScanStatus.Error or ScanStatus.Stopped) return;
+        if (status == ScanStatus.Running)
+        {
+            // Resume instead of restarting when winget checks mappings and name matches.
+            if (!timers.TryGetValue(key, out var timer)) timers[key] = timer = new Stopwatch();
+            timer.Start();
+        }
+        else Pause(key);
+        Sources[key] = status;
+    }
+
+    public void Finish(bool keepDrivers = false)
     {
         Clock.Stop();
         foreach (var (key,status) in Sources.ToArray())
+        {
+            if (keepDrivers && key == "s_wu") continue;
             if (status is ScanStatus.Pending or ScanStatus.Running)
                 Set(key, Cancelled ? ScanStatus.Stopped :
                     status==ScanStatus.Running && Failed ? ScanStatus.Error : ScanStatus.Skipped);
+        }
     }
 }

@@ -1019,6 +1019,7 @@ public sealed partial class MainForm : Form
             _ => "",   // for the program list this line is under the list now
         };
         _status.Visible = _view == View.Programs;
+        _tips.SetToolTip(_status, _state.Report?.Timings());
         _status.Text = _view == View.Programs ? (_state.Checking ? Loc.T("sub_checking") : CheckedLine()) : "";
 
         bool busy = _state.Checking || _state.JobRunning;
@@ -1149,10 +1150,15 @@ public sealed partial class MainForm : Form
         }
     }
 
-    /// <summary>After an update batch: green/red line at the bottom with a "Журнал" button, for 15 seconds.</summary>
+    /// <summary>Show a persistent WPF notice or a timed result in classic mode.</summary>
     public void ShowJobResult(List<UpdateItem> done, List<UpdateItem> failed, string text)
     {
         if (IsDisposed) return;
+        if (_modern != null)
+        {
+            _modern.ShowJobResult(done, failed, text);
+            return;
+        }
         _showingResult = true;
         _progress.Visible = true;
         _progBar.Visible = false;
@@ -1288,6 +1294,8 @@ public sealed partial class MainForm : Form
         line += " · " + Loc.F("sub_programs", _rows.Count);
         if (_state.Settings.AutoCheck && _state.NextCheck is { } n)
             line += " · " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
+        if (_state.Settings.SourceWinUpdate && _state.Report?.DriversPending == true)
+            line = Loc.T("chk_wu") + "…   ·   " + line;
         return line;
     }
 

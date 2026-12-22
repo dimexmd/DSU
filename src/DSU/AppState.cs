@@ -48,7 +48,10 @@ public sealed class AppState
     public string CheckStage { get; private set; } = "";
     public event Action? StageChanged;
     List<WinUpdate.Driver>? _wuDrivers;
-    DateTime _wuChecked;
+    DateTime _wuCheckedUtc;
+    Task<List<WinUpdate.Driver>>? _driverSearch;
+    bool DriverCacheValid => _wuDrivers != null && _wuCheckedUtc <= DateTime.UtcNow &&
+        DateTime.UtcNow - _wuCheckedUtc < TimeSpan.FromHours(24);
     CancellationTokenSource? _scan;
     internal CheckReport? Report { get; private set; }
     internal bool Stopping => _scan?.IsCancellationRequested == true;
@@ -716,6 +719,9 @@ public sealed class AppState
         public List<UpdateItem> Items { get; set; } = new();
         public Dictionary<string, WebInfo> Web { get; set; } = new();
         public NvidiaInfo? Nvidia { get; set; }
+        public List<WinUpdate.Driver>? Drivers { get; set; }
+        public DateTime DriversUtc { get; set; }
+        public string? DriverMachine { get; set; }
     }
 
     /// <summary>Chocolatey answers by program name (kept for a day between checks).</summary>
@@ -755,6 +761,13 @@ public sealed class AppState
                 i.Skipped = Settings.SkippedVersions.TryGetValue(i.Id, out var sv) && sv == i.Available;
             }
             Items = c.Items;
+            if (c.DriverMachine == Environment.MachineName)
+            {
+                _wuDrivers = c.Drivers;
+                _wuCheckedUtc = c.DriversUtc;
+            }
+            if (!Settings.SourceWinUpdate || !DriverCacheValid)
+                Items.RemoveAll(i => i.Source == WinUpdate.Src);
             Web = new Dictionary<string, WebInfo>(c.Web ?? new(), StringComparer.OrdinalIgnoreCase);
             NvidiaLatest = c.Nvidia;
             if (Settings.SourceNvidia) Gpu = Nvidia.Detect(); // a few registry reads
@@ -780,7 +793,8 @@ public sealed class AppState
 
     void SaveCache()
     {
-        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items, Web = Web, Nvidia = NvidiaLatest })); }
+        try { File.WriteAllText(CachePath, JsonSerializer.Serialize(new Cache { Apps = Apps, Items = Items, Web = Web, Nvidia = NvidiaLatest,
+            Drivers = _wuDrivers, DriversUtc = _wuCheckedUtc, DriverMachine = Environment.MachineName })); }
         catch { }
     }
 
@@ -871,6 +885,67 @@ public sealed class AppState
 
     // ---- check ----------------------------------------------------------------------------
 
+    async Task<List<WinUpdate.Driver>?> DriverResultsAsync(CheckReport report, CancellationToken ct)
+    {
+        if (DriverCacheValid)
+        {
+            report.Set("s_wu", ScanStatus.Cached);
+            return _wuDrivers;
+        }
+        report.Set("s_wu", ScanStatus.Running);
+        try
+        {
+            // The COM search itself cannot be cancelled. Share it across overlapping waits.
+            if (_driverSearch == null || _driverSearch.IsCompleted)
+                _driverSearch = Task.Run(WinUpdate.SearchDrivers);
+            var drivers = await _driverSearch.WaitAsync(TimeSpan.FromMinutes(3), ct);
+            report.Set("s_wu", ScanStatus.Finished);
+            return drivers;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            report.Set("s_wu", ScanStatus.Stopped);
+        }
+        catch { report.Set("s_wu", ScanStatus.Error); }
+        return null;
+    }
+
+    async Task PublishDriversAsync(CheckReport report, Task<List<WinUpdate.Driver>?> search,
+        List<UpdateItem> previous, bool notify)
+    {
+        var drivers = await search;
+        // Only the latest committed scan can append results. Leave current app rows untouched.
+        if (Report != report || report.Cancelled || !Settings.SourceWinUpdate) return;
+        if (drivers != null)
+        {
+            if (report.Sources["s_wu"] == ScanStatus.Finished)
+            {
+                _wuDrivers = drivers;
+                _wuCheckedUtc = DateTime.UtcNow;
+            }
+            var fresh = new List<UpdateItem>();
+            foreach (var d in drivers)
+            {
+                if (Items.Any(i => Cmp.Equals(i.Id, d.Id))) continue;
+                var old = previous.FirstOrDefault(i => i.Source == WinUpdate.Src && Cmp.Equals(i.Id, d.Id));
+                var item = new UpdateItem
+                {
+                    Name = d.Title, Id = d.Id, Available = d.Version, Source = WinUpdate.Src,
+                    State = old?.State == UpdState.Failed ? UpdState.Failed : UpdState.Available,
+                    Note = old?.State == UpdState.Failed ? old.Note : "",
+                    Ignored = Settings.Ignored.Contains(d.Id, Cmp),
+                    Skipped = Settings.SkippedVersions.TryGetValue(d.Id, out var v) && v == d.Version,
+                };
+                Items.Add(item);
+                if (item.State == UpdState.Available && !item.Ignored && !item.Skipped &&
+                    _notified.Add(item.Id + "|" + item.Available)) fresh.Add(item);
+            }
+            SaveCache();
+            if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
+        }
+        Raise();
+    }
+
     public async Task CheckAsync(bool notify)
     {
         if (Checking || JobRunning) return;
@@ -878,6 +953,9 @@ public sealed class AppState
         var ct = cancellation.Token;
         _scan = cancellation;
         var report = Report = new CheckReport(Settings);
+        Task<List<WinUpdate.Driver>?>? driverResults = null;
+        var previousDrivers = Items.Where(i => i.Source == WinUpdate.Src).ToList();
+        bool committed = false;
         var oldGpu = Gpu;
         var oldNvidia = NvidiaLatest;
         var oldWeb = new Dictionary<string,WebInfo>(Web, Cmp);
@@ -890,14 +968,19 @@ public sealed class AppState
         try
         {
             Stage("chk_scan");
+            if (Settings.SourceWinUpdate) driverResults = DriverResultsAsync(report, ct);
             var folders = Settings.PortableFolders.ToList();
             var apps = await Task.Run(() => Scanner.Scan(folders)).WaitAsync(ct);
             ct.ThrowIfCancellationRequested();
-            report.Set("s_store",ScanStatus.Running);
-
-            var catalogTask = Settings.SourceMsStore
-                ? StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray(),ct)
-                : Task.CompletedTask;
+            // Count the union of the Store catalog and Store-specific winget intervals.
+            bool storeCommandRunning = false;
+            async Task ScanCatalogAsync()
+            {
+                report.Set("s_store", ScanStatus.Running);
+                try { await StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray(), ct); }
+                finally { if (!storeCommandRunning) report.Pause("s_store"); }
+            }
+            var catalogTask = Settings.SourceMsStore ? ScanCatalogAsync() : Task.CompletedTask;
 
             if (Settings.SourceVendors)
             {
@@ -942,6 +1025,8 @@ public sealed class AppState
                 _scan = null;
                 Stage("chk_icons");
                 Apps = apps;
+                Items.RemoveAll(i => i.Source == WinUpdate.Src);
+                committed = true;
                 SaveCache();
                 if (notify && NewNvidiaDriver() is { } nvOnly) NewUpdatesFound?.Invoke(new List<UpdateItem> { nvOnly });
                 IconsByKey = await Task.Run(() => apps.Select(a => (a.Key, bmp: Icons.Load(a))).Where(x => x.bmp != null)
@@ -966,8 +1051,14 @@ public sealed class AppState
             bool storeOk = false;
             if (Settings.SourceMsStore)
             {
+                report.Pause("s_winget");
+                storeCommandRunning = true;
+                report.Set("s_store", ScanStatus.Running);
                 Stage("chk_store");
                 var store = await Winget.StoreUpgradesAsync(ct);
+                storeCommandRunning = false;
+                if (catalogTask.IsCompleted) report.Pause("s_store");
+                report.Set("s_winget", ScanStatus.Running);
                 var seen = ups.Select(u => u.Id).ToHashSet(Cmp);
                 storeOk = store.Success;
                 ups.AddRange(store.Rows.Where(u => seen.Add(u.Id)));
@@ -1135,40 +1226,6 @@ public sealed class AppState
             }
             else report.Set("scan_custom",ScanStatus.Skipped);
 
-            // Drivers from Windows Update (Realtek, Intel, chipset…); the search can take a while
-            if (Settings.SourceWinUpdate)
-            {
-                report.Set("s_wu",ScanStatus.Running);
-                Stage("chk_wu");
-                try
-                {
-                    // the Windows Update search is heavy: at most every 12 hours, the rest from memory
-                    if (_wuDrivers == null || DateTime.Now - _wuChecked > TimeSpan.FromHours(12))
-                    {
-                        var search = Task.Run(WinUpdate.SearchDrivers);
-                        _wuDrivers = await search.WaitAsync(TimeSpan.FromMinutes(3),ct);
-                        _wuChecked = DateTime.Now;
-                        report.Set("s_wu",ScanStatus.Finished);
-                    }
-                    else report.Set("s_wu",ScanStatus.Cached);
-                    if (_wuDrivers != null)
-                        foreach (var d in _wuDrivers)
-                        {
-                            if (items.Any(i => Cmp.Equals(i.Id, d.Id))) continue;
-                            var wi = new UpdateItem
-                            {
-                                Name = d.Title, Id = d.Id, Current = "", Available = d.Version, Source = WinUpdate.Src,
-                                State = UpdState.Available, Ignored = Settings.Ignored.Contains(d.Id, Cmp),
-                                Skipped = Settings.SkippedVersions.TryGetValue(d.Id, out var driverSkip) && driverSkip == d.Version,
-                            };
-                            if (prev.TryGetValue(d.Id, out var pw) && pw.State == UpdState.Failed) { wi.State = UpdState.Failed; wi.Note = pw.Note; }
-                            items.Add(wi);
-                        }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch { report.Set("s_wu",ScanStatus.Error); }
-            }
-
             Stage("chk_icons");
             // Icons: only new programs are read, the rest come from memory.
             CountCandidates();
@@ -1197,6 +1254,7 @@ public sealed class AppState
                 .OrderBy(i => i.State == UpdState.SelfUpdating)
                 .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+            committed = true;
             Settings.LastCheck = DateTime.Now;
 
             var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
@@ -1228,9 +1286,11 @@ public sealed class AppState
         finally
         {
             _scan=null;
-            report.Finish();
+            report.Finish(keepDrivers: committed && driverResults != null);
             Checking = false;
             LastCheckDuration = DateTime.Now - _checkStarted;
+            if (committed && driverResults != null)
+                _ = PublishDriversAsync(report, driverResults, previousDrivers, notify);
             if (_portablePending) await RefreshPortableAsync();
             Raise();
         }
