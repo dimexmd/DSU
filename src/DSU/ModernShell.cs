@@ -57,6 +57,7 @@ public sealed partial class MainForm
     internal static void SmokeTest()
     {
         SelfUpdate.VerifyTransfer();
+        VerifyPublisherSources();
         foreach (var theme in new[] { "light", "dark" })
         {
             Theme.Init(theme);

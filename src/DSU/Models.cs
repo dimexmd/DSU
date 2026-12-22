@@ -7,6 +7,11 @@ public enum StoreCheck { Pending, NoUpdate, Manual, Failed }
 public sealed class InstalledApp
 {
     public string Name { get; init; } = "";
+    internal string? SuggestionProvider { get; set; }
+    public string? SuggestedUrl { get; init; }
+    public string? WingetId { get; set; }
+    public string? VendorKey { get; set; }
+    public DateTime VendorCheckedUtc { get; set; }
     public string? VendorVersion { get; set; }
     public string Version { get; set; } = "";
     public string Publisher { get; init; } = "";

@@ -169,8 +169,8 @@ public sealed partial class MainForm
                 if(shown!=null) HideScan();
                 return;
             }
-            // A late driver search must not cover the newly available application list.
-            if (!State.Checking && report.DriversPending)
+            // A late background search must not cover the newly available application list.
+            if (!State.Checking && (report.DriversPending || report.VendorsPending))
             {
                 if (shown != null) DismissScan();
                 return;

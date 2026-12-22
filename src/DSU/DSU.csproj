@@ -9,7 +9,7 @@
     <AssemblyName>DSU</AssemblyName>
     <RootNamespace>DSU</RootNamespace>
     <UseWPF>true</UseWPF>
-    <Version>2.0.3</Version>
+    <Version>2.0.4</Version>
     <Product>DIMEX Software Updater</Product>
     <AssemblyTitle>DIMEX Software Updater</AssemblyTitle>
     <Company>DIMEX</Company>
@@ -28,6 +28,7 @@
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
     <PackageReference Include="WPF-UI" Version="4.0.3" />
+    <EmbeddedResource Include="../../sources.json" LogicalName="DSU.sources.json" />
     <EmbeddedResource Include="Assets\dimex-logo.png" LogicalName="dimex-logo.png" />
     <AssemblyMetadata Include="DsuVariant" Value="$(DsuVariant)" />
     <AssemblyMetadata Include="DsuBuild" Value="$(DsuBuild)" />

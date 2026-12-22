@@ -48,7 +48,9 @@ jobs:
       - name: Verify published Windows UI
         shell: pwsh
         run: |
+          $preview = (git log -1 --format=%B | Out-String).Contains('[source-preview]')
           foreach ($variant in "lite","full") {
+            $env:DSU_SOURCE_PREVIEW = if ($preview -and $variant -eq "full") { "1" } else { "0" }
             $p = Start-Process "out/$variant/DSU.exe" -ArgumentList "--smoke-ui" -PassThru
             if (!$p.WaitForExit(60000)) { $p.Kill(); throw "UI timed out" }
             if ($p.ExitCode -ne 0) {
@@ -56,6 +58,14 @@ jobs:
               throw "UI failed for $variant"
             }
           }
+
+      - name: Save approved source menu previews
+        if: hashFiles('source-menu-*.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-menu
+          path: source-menu-*.png
+          retention-days: 7
 
       - name: Collect
         shell: pwsh

@@ -223,15 +223,16 @@ public sealed partial class MainForm
             return p.Accept(T("bundle_install")) ? packages.Where((_,i)=>boxes[i].IsChecked==true).ToList() : new();
         }
 
-        public bool EditSource(InstalledApp app,CustomSource? current,out CustomSource? result)
+        public bool EditSource(InstalledApp app,CustomSource? current,string? suggestion,out CustomSource? result)
         {
             var p=new Popup(owner,F("src_title",app.Name),580);
             p.Body.Children.Add(Note(F("src_installed",Value(app.Version))));
+            if (suggestion != null) p.Body.Children.Add(Note(CustomSources.Review(app)));
             var kind=new C.ComboBox { ItemsSource=new[]{T("src_kind_github"),T("src_kind_page")},
-                SelectedIndex=current?.Kind=="github"?0:1,Padding=new W.Thickness(8),Margin=new W.Thickness(0,0,0,12) };
+                SelectedIndex=current?.Kind=="github" || suggestion?.StartsWith("https://github.com/")==true ? 0 : 1,Padding=new W.Thickness(8),Margin=new W.Thickness(0,0,0,12) };
             p.Body.Children.Add(kind);
             p.Body.Children.Add(Note(T("src_url")));
-            var url=new C.TextBox { Text=current?.Url??"",Background=Paint(Theme.P.Panel),Foreground=Paint(Theme.P.Text),
+            var url=new C.TextBox { Text=current?.Url??suggestion??"",Background=Paint(Theme.P.Panel),Foreground=Paint(Theme.P.Text),
                 Padding=new W.Thickness(8),BorderBrush=Paint(Theme.P.Border) };
             p.Body.Children.Add(url);
             CustomSource Read()
@@ -248,8 +249,8 @@ public sealed partial class MainForm
                 report.Text="…";
                 try
                 {
-                    var (ver,_,all)=await CustomSources.CheckAsync(Read(),app.Version);
-                    report.Text=ver==null ? T("src_none") : F("src_found",ver,Value(app.Version))+
+                    var (ver,_,all)=await CustomSources.CheckAsync(Read(),app.Version,product: app.Name);
+                    report.Text=ver==null ? CustomSources.Uncertain(all) : F("src_found",ver,Value(app.Version))+
                         (all.Count>1?"\n"+F("src_others",string.Join(", ",all.Where(v=>v!=ver).Take(8))):"");
                 }
                 catch(Exception ex) { report.Text=F("src_err",ex.Message); }

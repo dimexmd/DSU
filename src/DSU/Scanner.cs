@@ -52,6 +52,7 @@ public static class Scanner
             {
                 Name = best.Name,
                 Version = best.Version,
+                SuggestedUrl = best.SuggestedUrl,
                 Publisher = best.Publisher.Length > 0 ? best.Publisher : g.Select(a => a.Publisher).FirstOrDefault(p => p.Length > 0) ?? "",
                 Scope = best.Scope,
                 PackageFamilyName = best.PackageFamilyName,
@@ -89,15 +90,21 @@ public static class Scanner
                         (rt.Contains("Update", StringComparison.OrdinalIgnoreCase) || rt.Contains("Hotfix", StringComparison.OrdinalIgnoreCase)))
                         continue;
                     var ver = (k.GetValue("DisplayVersion") as string)?.Trim() ?? "";
+                    var folder = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"');
+                    var icon = (k.GetValue("DisplayIcon") as string)?.Trim();
+                    var binary = InstalledBinary.Inspect(name, folder, icon, k.GetValue("UninstallString") as string);
+                    if (InstalledBinary.Unknown(ver) && binary.Version != null) ver = binary.Version;
                     if (!seen.Add(name + "|" + ver)) continue;
                     list.Add(new InstalledApp
                     {
                         Name = name,
                         Version = ver,
+                        SuggestedUrl = CustomSources.SuggestUrl(k.GetValue("URLUpdateInfo") as string)
+                            ?? CustomSources.SuggestUrl(k.GetValue("URLInfoAbout") as string),
                         Publisher = (k.GetValue("Publisher") as string)?.Trim() ?? "",
                         Scope = scope,
-                        InstallLocation = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"'),
-                        IconPath = (k.GetValue("DisplayIcon") as string)?.Trim(),
+                        InstallLocation = folder, IconPath = icon,
+                        PackageArchitecture = binary.Arch,
                         UninstallString = (k.GetValue("UninstallString") as string)?.Trim(),
                     });
                 }

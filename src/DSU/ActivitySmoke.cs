@@ -6,6 +6,28 @@ namespace DSU;
 
 public sealed partial class MainForm
 {
+    static void VerifyPublisherSources()
+    {
+        static string? Page(string body) => CustomSources.ReadPage(body, "2.0", "https://example.org/", "Example").version;
+        if (Page("<b>Example 2.1</b> (99.9 MB)") != "2.1" ||
+            Page("<script type='application/ld+json'>{\"softwareVersion\":\"2.3\"}</script>") != "2.3" ||
+            Page("Версия 2.4") != "2.4" || Page("Version 2.4 beta") != null ||
+            Page("Version 2.2, Version 2.3") != null || Page("99.9 MB") != null ||
+            CustomSources.SuggestUrl("https://localhost/example") != null)
+            throw new InvalidDataException("Publisher page detection");
+        foreach (var arch in new[] { "x86", "x64", "arm64" })
+        {
+            var key = SourceCatalog.Match(new InstalledApp { Name = "VLC media player", Version = "3.0.1",
+                Publisher = "VideoLAN", PackageArchitecture = arch });
+            if (key == null || !PublisherFeeds.All[key].Url.EndsWith("-" + arch) ||
+                PublisherFeeds.Read(key, "3.0.24\n") != "3.0.24")
+                throw new InvalidDataException("VLC architecture " + arch);
+        }
+        if (SourceCatalog.Match(new InstalledApp { Name = "Google Chrome", Version = "120.0", Publisher = "Google LLC" }) != null ||
+            PublisherFeeds.Read("speedfan", "<b>SpeedFan 4.52</b>") != "4.52")
+            throw new InvalidDataException("Publisher feed selection");
+    }
+
     sealed partial class ModernShell
     {
         public void VerifyActivity(string theme)
@@ -102,6 +124,27 @@ public sealed partial class MainForm
             var menu=ProgramMenu(claude,Root,false);
             if(!menu.Items.OfType<System.Windows.Controls.MenuItem>().Any(m=>Equals(m.Header,T("menu_check_one"))))
                 throw new InvalidOperationException("Package actions unavailable");
+            if (Environment.GetEnvironmentVariable("DSU_SOURCE_PREVIEW") == "1")
+            {
+                var sample = new InstalledApp { Name = "Example", Version = "1.0" };
+                var preview = ProgramMenu(new ProgramRow { Name = sample.Name, App = sample, Status = RowStatus.Unknown }, Root, false);
+                preview.IsOpen = true;
+                try
+                {
+                    preview.UpdateLayout();
+                    if (!preview.Items.OfType<C.MenuItem>().Any(m => Equals(m.Header, T("src_discover"))))
+                        throw new InvalidOperationException("Missing source discovery command");
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                        (int)Math.Ceiling(preview.ActualWidth), (int)Math.Ceiling(preview.ActualHeight),
+                        96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bitmap.Render(preview);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using var file = File.Create($"source-menu-{theme}.png");
+                    encoder.Save(file);
+                }
+                finally { preview.IsOpen = false; }
+            }
             Details(claude);
             Root.UpdateLayout();
             if(layout.Margin.Right!=drawer.Width) throw new InvalidOperationException("Drawer overlap");

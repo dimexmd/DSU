@@ -27,6 +27,7 @@ internal sealed class CheckReport
     }
 
     readonly Dictionary<string, Stopwatch> timers = new();
+    public bool VendorsPending => Sources.GetValueOrDefault("s_vendors") == ScanStatus.Running;
     public bool DriversPending => Sources.GetValueOrDefault("s_wu") == ScanStatus.Running;
 
     public string Duration(string key)
@@ -65,12 +66,12 @@ internal sealed class CheckReport
         Sources[key] = status;
     }
 
-    public void Finish(bool keepDrivers = false)
+    public void Finish(bool keepDrivers = false, bool keepVendors = false)
     {
         Clock.Stop();
         foreach (var (key,status) in Sources.ToArray())
         {
-            if (keepDrivers && key == "s_wu") continue;
+            if ((keepDrivers && key == "s_wu") || (keepVendors && key == "s_vendors")) continue;
             if (status is ScanStatus.Pending or ScanStatus.Running)
                 Set(key, Cancelled ? ScanStatus.Stopped :
                     status==ScanStatus.Running && Failed ? ScanStatus.Error : ScanStatus.Skipped);

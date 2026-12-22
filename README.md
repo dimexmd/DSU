@@ -1,5 +1,11 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0.4
+
+With Official websites enabled, DSU checks the bundled [source catalog](sources.json) for updates once a day over HTTPS from this repository. DSU matches application names locally and verifies the publisher or a unique winget ID. It queries GitHub Releases or built-in publisher endpoints for matching applications. Chrome, Edge and VLC use the detected x86, x64 or ARM64 channel. WinRAR uses x64 only. Unknown architectures are skipped. The custom source editor can look up a publisher website using an exact winget package ID or name. Review the domain before testing or saving. Ambiguous page versions are shown as candidates only. The catalog adds version notices only. Disable Official websites to turn off these requests.
+
+For unrecognized programs, open the actions menu and choose “Review suggested source…” when available. Check the address and publisher before using Check or Save. Save adds a local custom source for future scans.
+
 ## 2.0.3
 
 The WPF interface keeps the installation result visible until dismissed or the next installation starts. The actions menu opens next to the ellipsis button.

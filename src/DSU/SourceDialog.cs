@@ -19,7 +19,7 @@ public sealed class SourceDialog : Form
     public CustomSource? Result { get; private set; }
     public bool Removed { get; private set; }
 
-    public SourceDialog(InstalledApp app, CustomSource? current)
+    public SourceDialog(InstalledApp app, CustomSource? current, string? suggestion)
     {
         _app = app;
         Text = Loc.F("src_title", app.Name);
@@ -35,14 +35,16 @@ public sealed class SourceDialog : Form
 
         var p = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true };
         p.Controls.Add(new Label { Text = Loc.F("src_installed", app.Version.Length > 0 ? app.Version : "?"), AutoSize = true, ForeColor = Color.FromArgb(91, 97, 107) });
+        if (suggestion != null)
+            p.Controls.Add(new Label { Text = CustomSources.Review(app), AutoSize = true, MaximumSize = new Size(520, 0) });
         _github.Text = Loc.T("src_kind_github");
         _page.Text = Loc.T("src_kind_page");
         _github.Margin = new Padding(0, 12, 0, 0);
-        (current?.Kind == "github" ? _github : _page).Checked = true;
+        (current?.Kind == "github" || suggestion?.StartsWith("https://github.com/") == true ? _github : _page).Checked = true;
         p.Controls.Add(_github);
         p.Controls.Add(_page);
         p.Controls.Add(new Label { Text = Loc.T("src_url"), AutoSize = true, Margin = new Padding(0, 12, 0, 2) });
-        _url.Text = current?.Url ?? "";
+        _url.Text = current?.Url ?? suggestion ?? "";
         p.Controls.Add(_url);
 
         _test.Text = Loc.T("src_test");
@@ -87,11 +89,11 @@ public sealed class SourceDialog : Form
         _result.Text = "…";
         try
         {
-            var (ver, _, all) = await CustomSources.CheckAsync(new CustomSource { Kind = _github.Checked ? "github" : "page", Url = url }, _app.Version);
+            var (ver, _, all) = await CustomSources.CheckAsync(new CustomSource { Kind = _github.Checked ? "github" : "page", Url = url }, _app.Version, product: _app.Name);
             if (ver == null)
             {
                 _result.ForeColor = Color.FromArgb(163, 25, 31);
-                _result.Text = Loc.T("src_none");
+                _result.Text = CustomSources.Uncertain(all);
             }
             else
             {

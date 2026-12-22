@@ -154,7 +154,7 @@ public sealed class AppState
         if (!Settings.CustomSources.TryGetValue(a.Name, out var src)) return;
         try
         {
-            var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version, ct);
+            var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version, ct, a.Name);
             ct.ThrowIfCancellationRequested();
             Web[a.Name] = new WebInfo { Version = ver ?? "", Url = url, Title = src.Kind, Checked = DateTime.Now };
         }
@@ -195,6 +195,7 @@ public sealed class AppState
         try
         {
             if (Settings.SourceVendors && r.App is { } target && !IsAppIgnored(target) &&
+                !Settings.CustomSources.ContainsKey(target.Name) &&
                 (target.Scope != InstallScope.Store || Settings.SourceMsStore))
             {
                 await VendorVersions.CheckAsync(new[] { target }, CancellationToken.None);
@@ -393,7 +394,7 @@ public sealed class AppState
                 nvShown = true;
                 continue;
             }
-            if (!IsAppIgnored(a) && !a.Recognized && Settings.CustomSources.TryGetValue(a.Name, out var cs))
+            if (!IsAppIgnored(a) && Settings.CustomSources.TryGetValue(a.Name, out var cs))
             {
                 var csName = cs.Kind == "github" ? "GitHub" : Loc.T("src_site");
                 if (Web.TryGetValue(a.Name, out var cw) && cw.Version.Length > 0)
@@ -416,6 +417,13 @@ public sealed class AppState
                 (a.CatalogVersion == null || Classifier.CompareVersions(offer.Available, a.CatalogVersion) > 0))
             {
                 rows.Add(offer);
+                continue;
+            }
+            if (Settings.SourceVendors && !IsAppIgnored(a) && a.VendorVersion != null &&
+                a.VendorKey is { } repo && SourceCatalog.Match(a) == repo)
+            {
+                rows.Add(new ProgramRow { App = a, Name = a.Name, Status = RowStatus.Latest,
+                    SourceText = SourceCatalog.Label(repo), WebUrl = SourceCatalog.ReleasePage(repo) });
                 continue;
             }
             if (!IsAppIgnored(a) && IsPlainUnknown(a) && Settings.SourceWeb &&
@@ -860,6 +868,9 @@ public sealed class AppState
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
             a.ChocoId = o?.ChocoId;
             a.VendorVersion = o?.VendorVersion;
+            a.WingetId = o?.WingetId;
+            a.VendorKey = o?.VendorKey;
+            a.VendorCheckedUtc = o?.VendorCheckedUtc ?? default;
             if (a.PackageFamilyName == o?.PackageFamilyName && a.BundleVersion == o?.BundleVersion)
             {
                 a.CatalogVersion = o?.CatalogVersion;
@@ -954,6 +965,7 @@ public sealed class AppState
         _scan = cancellation;
         var report = Report = new CheckReport(Settings);
         Task<List<WinUpdate.Driver>?>? driverResults = null;
+        Task vendors = Task.CompletedTask;
         var previousDrivers = Items.Where(i => i.Source == WinUpdate.Src).ToList();
         bool committed = false;
         var oldGpu = Gpu;
@@ -982,13 +994,63 @@ public sealed class AppState
             }
             var catalogTask = Settings.SourceMsStore ? ScanCatalogAsync() : Task.CompletedTask;
 
-            if (Settings.SourceVendors)
+            async Task CheckCustomAsync()
+            {
+                var custom = apps.Where(a => !IsAppIgnored(a) && Settings.CustomSources.ContainsKey(a.Name))
+                    .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                if (custom.Count > 0)
+                {
+                    report.Set("scan_custom",ScanStatus.Running);
+                    Stage("chk_custom");
+                    foreach (var a in custom)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await RefreshCustom(a,ct);
+                    }
+                    report.Set("scan_custom",ScanStatus.Finished);
+                }
+                else report.Set("scan_custom",ScanStatus.Skipped);
+            }
+
+            async Task CheckVendorsAsync()
             {
                 report.Set("s_vendors", ScanStatus.Running);
-                Stage("s_vendors");
-                report.Set("s_vendors", await VendorVersions.CheckAsync(apps.Where(a => !IsAppIgnored(a) &&
-                    (a.Scope != InstallScope.Store || Settings.SourceMsStore)), ct));
-                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var started = DateTime.UtcNow;
+                    var targets = apps.Where(a => !IsAppIgnored(a) &&
+                        !Settings.CustomSources.ContainsKey(a.Name) && !Settings.Mappings.ContainsKey(a.Name) &&
+                        (a.Scope != InstallScope.Store || Settings.SourceMsStore)).ToArray();
+                    // Isolate responses from a cancelled scan and from newer single-app checks.
+                    var snapshots = targets.Select(a => new InstalledApp
+                    {
+                        Name = a.Name, Publisher = a.Publisher, Scope = a.Scope, Version = a.Version,
+                        PackageArchitecture = a.PackageArchitecture, PackageFamilyName = a.PackageFamilyName, WingetId = a.WingetId
+                    }).ToArray();
+                    var status = await VendorVersions.CheckAsync(snapshots, ct, Apps);
+                    ct.ThrowIfCancellationRequested();
+                    report.Set("s_vendors", status);
+                    if (Report != report || !Settings.SourceVendors) return;
+                    for (int i = 0; i < targets.Length; i++)
+                    {
+                        var app = targets[i];
+                        var result = snapshots[i];
+                        if (app.Key != result.Key || app.VendorCheckedUtc > started) continue;
+                        app.VendorVersion = result.VendorVersion;
+                        app.VendorKey = result.VendorKey;
+                        app.VendorCheckedUtc = result.VendorCheckedUtc;
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { report.Set("s_vendors", ScanStatus.Stopped); }
+                catch { report.Set("s_vendors", ScanStatus.Error); }
+                finally
+                {
+                    if (committed && !Checking && Report == report && Apps == apps)
+                    {
+                        SaveCache();
+                        Raise();
+                    }
+                }
             }
 
             // NVIDIA driver: its own source, works even without winget.
@@ -1006,6 +1068,8 @@ public sealed class AppState
             var prev = Items.GroupBy(i => i.Source + "|" + i.Id, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
             if (Winget.FindExe() == null)
             {
+                if (Settings.SourceVendors) vendors = CheckVendorsAsync();
+                await CheckCustomAsync();
                 foreach (var app in apps.Where(a => a.Scope == InstallScope.Store))
                     app.StoreResult = StoreCheck.Failed;
                 report.Set("s_winget",ScanStatus.Error);
@@ -1107,14 +1171,40 @@ public sealed class AppState
                                    (a.Scope != InstallScope.Portable && known.Any(k => Scanner.SameApp(k, a.Name)));
             });
 
+            if (Settings.SourceVendors || Settings.SourceWinget)
+            {
+                var byTitle = list.Where(e => Cmp.Equals(e.Source, "winget") && !e.Id.EndsWith('…'))
+                    .ToLookup(e => e.Name, Cmp);
+                foreach (var app in apps)
+                {
+                    var matches = byTitle[app.Name].Where(e => Cmp.Equals(e.Version, app.Version) ||
+                        (Cmp.Equals(e.Id, "Almico.SpeedFan") && InstalledBinary.Unknown(e.Version)))
+                        .Select(e => e.Id).Distinct(Cmp).Take(2).ToList();
+                    if (matches.Count == 1) app.WingetId = matches[0];
+                }
+                if (Settings.SourceVendors) vendors = CheckVendorsAsync();
+            }
+
             var items = new List<UpdateItem>();
             foreach (var u in ups)
             {
+                var currentVersion = u.Version;
+                if (Cmp.Equals(u.Id, "Almico.SpeedFan") && InstalledBinary.Unknown(u.Version))
+                {
+                    var local = apps.Where(a => Cmp.Equals(a.Name, "SpeedFan (remove only)") ||
+                        Cmp.Equals(a.Name, "SpeedFan")).ToArray();
+                    if (local.Length == 1 && Version.TryParse(local[0].Version, out var actual) &&
+                        Version.TryParse(u.Available, out _))
+                    {
+                        currentVersion = actual.ToString();
+                        if (Classifier.CompareVersions(currentVersion, u.Available) >= 0) continue;
+                    }
+                }
                 var it = new UpdateItem
                 {
                     Name = u.Name.TrimEnd('…'),
                     Id = u.Id,
-                    Current = u.Version,
+                    Current = currentVersion,
                     Available = u.Available,
                     Source = u.Source.Length > 0 ? u.Source : "winget",
                     State = !Cmp.Equals(u.Source, Winget.Store) && IsSelfUpdating(u.Id, u.Name) ? UpdState.SelfUpdating : UpdState.Available,
@@ -1210,21 +1300,7 @@ public sealed class AppState
                 CountCandidates();
             }
 
-            // User's own sources (GitHub / web page) for programs no catalog knows
-            var custom = apps.Where(a => !a.Recognized && Settings.CustomSources.ContainsKey(a.Name))
-                .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
-            if (custom.Count > 0)
-            {
-                report.Set("scan_custom",ScanStatus.Running);
-                Stage("chk_custom");
-                foreach (var a in custom)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    await RefreshCustom(a,ct);
-                }
-                report.Set("scan_custom",ScanStatus.Finished);
-            }
-            else report.Set("scan_custom",ScanStatus.Skipped);
+            await CheckCustomAsync();
 
             Stage("chk_icons");
             // Icons: only new programs are read, the rest come from memory.
@@ -1286,7 +1362,7 @@ public sealed class AppState
         finally
         {
             _scan=null;
-            report.Finish(keepDrivers: committed && driverResults != null);
+            report.Finish(keepDrivers: committed && driverResults != null, keepVendors: committed && !vendors.IsCompleted);
             Checking = false;
             LastCheckDuration = DateTime.Now - _checkStarted;
             if (committed && driverResults != null)

@@ -1294,6 +1294,8 @@ public sealed partial class MainForm : Form
         line += " · " + Loc.F("sub_programs", _rows.Count);
         if (_state.Settings.AutoCheck && _state.NextCheck is { } n)
             line += " · " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));
+        if (_state.Settings.SourceVendors && _state.Report?.VendorsPending == true)
+            line = Loc.T("s_vendors") + "…   ·   " + line;
         if (_state.Settings.SourceWinUpdate && _state.Report?.DriversPending == true)
             line = Loc.T("chk_wu") + "…   ·   " + line;
         return line;
@@ -1803,21 +1805,42 @@ public sealed partial class MainForm : Form
             var apps = rowsSel.Where(r => r.Item == null && r.App != null).Select(r => r.App!).ToList();
             bool ignored = _state.IsAppIgnored(app);
             _menu.Items.Add(Loc.T(ignored ? "menu_unignore" : "menu_ignore"), null, (_, _) => _state.SetAppIgnored(apps, !ignored));
-            if (!app.SupportEnded && !app.Recognized && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
+            if (!app.SupportEnded && !_state.Settings.Mappings.ContainsKey(app.Name) && app.Scope != InstallScope.Store &&
                 first.SourceText != AppState.NvidiaSource)
             {
-                _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
+                if (!app.Recognized) _menu.Items.Add(Loc.T("menu_find"), null, async (_, _) => await FindInWinget(app)).Enabled = !busy;
                 bool has = _state.Settings.CustomSources.TryGetValue(app.Name, out var curSrc);
-                _menu.Items.Add(Loc.T(has ? "menu_source_edit" : "menu_source"), null, async (_, _) =>
+                string? suggestion = null;
+                if (!has && !ignored && _state.Settings.SourceVendors && app.VendorKey == null)
                 {
+                    suggestion = CustomSources.SuggestUrl(app.SuggestedUrl);
+                    if (suggestion == null && _state.Settings.SourceWeb &&
+                        _state.Web.TryGetValue(app.Name, out var web) && web.Id.Length > 0 &&
+                        !web.Url.StartsWith("https://community.chocolatey.org/", StringComparison.OrdinalIgnoreCase))
+                        suggestion = CustomSources.SuggestUrl(web.Url);
+                }
+                bool discover = !has && suggestion == null && !ignored && app.VendorKey == null &&
+                    _state.Settings.SourceVendors && _state.Settings.SourceWinget;
+                _menu.Items.Add(Loc.T(has ? "menu_source_edit" : suggestion != null ? "src_suggest" :
+                    discover ? "src_discover" : "menu_source"), null, async (_, _) =>
+                {
+                    app.SuggestionProvider = app.SuggestedUrl != null ? Loc.T("src_registry") : "Chocolatey";
+                    if (discover)
+                    {
+                        UseWaitCursor = true;
+                        try { suggestion = await Winget.PublisherSiteAsync(app); }
+                        finally { if (!IsDisposed) UseWaitCursor = false; }
+                        if (IsDisposed || _state.Checking || _state.JobRunning) return;
+                        app.SuggestionProvider = "winget";
+                    }
                     CustomSource? source;
                     if (_modern != null)
                     {
-                        if (!_modern.EditSource(app, curSrc, out source)) return;
+                        if (!_modern.EditSource(app, curSrc, suggestion, out source)) return;
                     }
                     else
                     {
-                        using var dlg = new SourceDialog(app, curSrc);
+                        using var dlg = new SourceDialog(app, curSrc, suggestion);
                         if (dlg.ShowDialog(this) != DialogResult.OK) return;
                         source = dlg.Removed ? null : dlg.Result;
                     }
@@ -2230,7 +2253,7 @@ public sealed partial class MainForm : Form
                 });
         }
         src.Add(chocoRow);
-        src.Add(Tog(Loc.T("s_vendors"), "Firefox, Thunderbird, TeamViewer", s.SourceVendors, v => { s.SourceVendors = v; Applied(); }));
+        src.Add(Tog(Loc.T("s_vendors"), Loc.T("src_vendors"), s.SourceVendors, v => { s.SourceVendors = v; Applied(); }));
         src.Add(Tog(Loc.T("s_web"), Loc.T("s_web_d"), s.SourceWeb, v => { s.SourceWeb = v; Applied(); }));
         src.Add(Tog(Loc.T("s_wu"), Loc.T("s_wu_d"), s.SourceWinUpdate, v => { s.SourceWinUpdate = v; Applied(); }));
         var studioRow = Tog(Loc.T("s_studio"), Loc.T("s_studio_d"), s.NvidiaStudio, v => { s.NvidiaStudio = v; Applied(); });

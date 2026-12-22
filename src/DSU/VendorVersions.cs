@@ -24,10 +24,21 @@ internal static class VendorVersions
         return m.Groups[1].Value.Equals("Firefox", StringComparison.OrdinalIgnoreCase) ? "Firefox" : "Thunderbird";
     }
 
-    static async Task<string?> Fetch(string product, CancellationToken ct)
+    static async Task<string?> Fetch(string product, Dictionary<string, Task<string>> pages, CancellationToken ct)
     {
         try
         {
+            if (PublisherFeeds.All.TryGetValue(product, out var feed))
+            {
+                Task<string> request;
+                lock (pages)
+                {
+                    if (!pages.TryGetValue(feed.Url, out request!))
+                        pages[feed.Url] = request = Http.GetStringAsync(feed.Url, ct);
+                }
+                return PublisherFeeds.Read(product, await request);
+            }
+            if (product.Contains('/')) return await SourceCatalog.LatestAsync(product, ct);
             if (product == "TeamViewer")
             {
                 var html = (await Http.GetStringAsync(TeamViewer, ct)).Replace("\\\"", "\"");
@@ -42,23 +53,60 @@ internal static class VendorVersions
         catch (Exception) when (!ct.IsCancellationRequested) { return null; }
     }
 
-    internal static async Task<ScanStatus> CheckAsync(IEnumerable<InstalledApp> apps, CancellationToken ct)
+    static readonly SemaphoreSlim Slots = new(4);
+
+    internal static async Task<ScanStatus> CheckAsync(IEnumerable<InstalledApp> apps, CancellationToken ct,
+        IReadOnlyList<InstalledApp>? previous = null)
     {
-        var groups = apps.GroupBy(Product).Where(g => g.Key != null).ToArray();
+        var candidates = apps.ToArray();
+        if (candidates.Length == 0) return ScanStatus.Skipped;
+        await SourceCatalog.RefreshAsync(ct);
+        var groups = candidates.GroupBy(a => Product(a) ?? SourceCatalog.Match(a))
+            .Where(g => g.Key != null).ToArray();
         if (groups.Length == 0) return ScanStatus.Skipped;
+
+        var pages = new Dictionary<string, Task<string>>();
         var results = await Task.WhenAll(groups.Select(async group =>
         {
-            var version = await Fetch(group.Key!, ct);
-            foreach (var app in group) app.VendorVersion = version;
-            return version != null;
+            var key = group.Key!;
+            var repo = key.Contains('/') || PublisherFeeds.All.ContainsKey(key) ? key : null;
+            var saved = previous?.FirstOrDefault(a => a.VendorVersion != null &&
+                (a.VendorKey ?? Product(a)) == key && a.VendorCheckedUtc <= DateTime.UtcNow &&
+                DateTime.UtcNow - a.VendorCheckedUtc < TimeSpan.FromHours(6));
+            var version = saved?.VendorVersion;
+            if (version == null)
+            {
+                await Slots.WaitAsync(ct);
+                try { version = await Fetch(key, pages, ct); }
+                finally { Slots.Release(); }
+            }
+            ct.ThrowIfCancellationRequested();
+            foreach (var app in group)
+            {
+                // AIDA64's registry entry may omit the build component.
+                app.VendorVersion = key == "aida" && version != null && app.Version.Count(c => c == '.') == 1
+                    ? string.Join(".", version.Split('.').Take(2)) : version;
+                app.VendorKey = repo;
+                app.VendorCheckedUtc = saved?.VendorCheckedUtc ?? DateTime.UtcNow;
+            }
+            return version == null ? ScanStatus.Error : saved == null ? ScanStatus.Finished : ScanStatus.Cached;
         }));
-        return results.All(ok => ok) ? ScanStatus.Finished : ScanStatus.Error;
+        return results.Contains(ScanStatus.Error) ? ScanStatus.Error :
+            results.All(s => s == ScanStatus.Cached) ? ScanStatus.Cached : ScanStatus.Finished;
     }
 
     internal static ProgramRow? Offer(InstalledApp app)
     {
-        if (app.VendorVersion is not { Length: > 0 } version || Product(app) is not { } product ||
+        if (app.VendorVersion is not { Length: > 0 } version ||
             Classifier.CompareVersions(version, app.BundleVersion ?? app.Version) <= 0) return null;
+        if (app.VendorKey is { } repo && SourceCatalog.Match(app) == repo)
+            return new ProgramRow
+            {
+                App = app, Name = app.Name, WebVersion = version, SourceText = SourceCatalog.Label(repo),
+                Status = Classifier.IsSelfUpdatingName(app.Name) ? RowStatus.SelfUpdate : RowStatus.WebUpdate,
+                WebUrl = SourceCatalog.ReleasePage(repo)
+            };
+        if (Product(app) is not { } product) return null;
         return new ProgramRow
         {
             App = app, Name = app.Name, WebVersion = version, SourceText = product == "TeamViewer" ? product : "Mozilla",

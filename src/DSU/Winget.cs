@@ -241,6 +241,30 @@ public static class Winget
 
     static readonly Regex UrlLine = new(@"^\s*([^:\r\n]{2,60}?)\s*:\s*(https?://\S+)", RegexOptions.Multiline);
 
+    // Resolve one exact package only. Never pass free-form registry text as command options.
+    internal static async Task<string?> PublisherSiteAsync(InstalledApp app)
+    {
+        string query;
+        if (app.WingetId is { } id && Regex.IsMatch(id, @"\A[A-Za-z0-9][A-Za-z0-9.+_-]{1,150}\z"))
+            query = $"--id \"{id}\"";
+        else if (Regex.IsMatch(app.Name, @"\A[\p{L}\d][\p{L}\d ._()+&'-]{1,119}\z"))
+            query = $"--name \"{app.Name}\"";
+        else return null;
+        try
+        {
+            var (code, output) = await RunAsync($"show {query} --exact --source winget {Common}", TimeSpan.FromSeconds(8));
+            if (code != 0) return null;
+            var fields = UrlLine.Matches(output);
+            foreach (var labels in new[] { @"homepage|home page|домашняя страница|pagina principală|pagină de pornire|package url|url пакета",
+                @"publisher url|url издателя|url-адрес издателя|url editor" })
+                foreach (Match field in fields)
+                    if (Regex.IsMatch(field.Groups[1].Value.Trim(), "^(" + labels + ")$", RegexOptions.IgnoreCase) &&
+                        CustomSources.SuggestUrl(field.Groups[2].Value) is { } url) return url;
+        }
+        catch (Exception) { /* Keep the manual editor available when winget is offline. */ }
+        return null;
+    }
+
     /// <summary>Readable "winget show" text: from the "Found …" line on, without progress noise.</summary>
     public static async Task<string> ShowAsync(string id, CancellationToken ct = default)
     {

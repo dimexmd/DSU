@@ -14,11 +14,38 @@ public sealed class CustomSource
 
 public static class CustomSources
 {
+    // Registry data is untrusted. Suggest a public HTTPS address without fetching it.
+    internal static string? SuggestUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 500 ||
+            !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+            uri.HostNameType != UriHostNameType.Dns || uri.IsLoopback ||
+            !Regex.IsMatch(uri.IdnHost, @"\A[a-z0-9.-]+\.[a-z]{2,}\z", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(uri.IdnHost, @"\.(?:localhost|internal|local|lan|home|corp|test|invalid)$", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(uri.AbsolutePath, @"\.(?:exe|msi|msix|zip|bat|cmd|ps1)/?$", RegexOptions.IgnoreCase))
+            return null;
+        if (uri.IdnHost == "github.com")
+        {
+            var m = Regex.Match(uri.AbsolutePath, @"^/([\w-]+)/([\w.-]+)(?:/|$)");
+            if (!m.Success) return null;
+            return "https://github.com/" + m.Groups[1].Value + "/" + m.Groups[2].Value;
+        }
+        return "https://" + uri.IdnHost + uri.AbsolutePath;
+    }
+
+    internal static string Uncertain(List<string> versions) => versions.Count == 0
+        ? Loc.T("src_none") : Loc.F("src_uncertain", string.Join(", ", versions.Take(6)));
+
+    internal static string Review(InstalledApp app) =>
+        (app.Publisher.Length > 0 ? app.Publisher + Environment.NewLine : "") +
+        Loc.F("src_review", app.SuggestionProvider ?? Loc.T("src_registry"));
+
     static readonly HttpClient Http = MakeClient();
 
     static HttpClient MakeClient()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 4_000_000 };
         // some sites answer only to a normal browser
         c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) DSU/" + SelfUpdate.Current);
         return c;
@@ -28,7 +55,7 @@ public static class CustomSources
     static readonly Regex VersionLike = new(@"(?<![\d.])\d+(?:\.\d+){1,3}(?![\d.])");
 
     /// <summary>Newest version from the source and the link to download it.</summary>
-    public static async Task<(string? version, string url, List<string> candidates)> CheckAsync(CustomSource src, string installed, CancellationToken ct = default)
+    public static async Task<(string? version, string url, List<string> candidates)> CheckAsync(CustomSource src, string installed, CancellationToken ct = default, string? product = null)
     {
         if (src.Kind == "github")
         {
@@ -49,32 +76,36 @@ public static class CustomSources
         }
 
         var html = await Http.GetStringAsync(src.Url, ct);
-        var text = Regex.Replace(html, @"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", RegexOptions.IgnoreCase);
-        text = Regex.Replace(text, "<[^>]+>", " ");
-        var all = VersionLike.Matches(text).Select(x => x.Value).Distinct().ToList();
-        var pick = Pick(all, installed);
-        return (pick, src.Url, all.OrderByDescending(x => x, Comparer<string>.Create(Classifier.CompareVersions)).Take(12).ToList());
+        return ReadPage(html, installed, src.Url, product);
     }
 
-    /// <summary>
-    /// The newest number that looks like the installed version: same count of parts and the same
-    /// first number (or a bigger one), so dates, sizes and phone numbers on the page are skipped.
-    /// </summary>
+    internal static (string? version, string url, List<string> candidates) ReadPage(string html, string installed, string url, string? product = null)
+    {
+        var timeout = TimeSpan.FromMilliseconds(500);
+        const RegexOptions flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        var metadata = Regex.Matches(html,
+            @"[""']softwareVersion[""']\s*:\s*[""']v?(\d+(?:\.\d+){1,3})[""']", flags, timeout)
+            .Select(m => m.Groups[1].Value).Distinct().Take(2).ToList();
+        var text = Regex.Replace(html, @"<(script|style)\b[^>]*>[\s\S]*?</\1\s*>|<!--[\s\S]*?-->", " ", flags, timeout);
+        text = System.Net.WebUtility.HtmlDecode(Regex.Replace(text, "<[^>]+>", " ", flags, timeout));
+        var productLabel = !string.IsNullOrWhiteSpace(product) && product.Length <= 120
+            ? Regex.Escape(product.Trim()) + @"\s+|" : "";
+        var labels = Regex.Matches(text,
+            @"\b(?:" + productLabel + @"latest version|current version|stable release|version|версия|versiunea|v)\s*[:=-]?\s*v?(\d+(?:\.\d+){1,3})(?![\d.\w-]|\s*(?:alpha|beta|rc\b|rc\d|preview|MB|GB|МБ|ГБ))", flags, timeout)
+            .Select(m => m.Groups[1].Value).Distinct().Take(13).ToList();
+        var candidates = metadata.Concat(labels).Concat(VersionLike.Matches(text).Select(x => x.Value))
+            .Distinct().Take(12).ToList();
+        var values = metadata.Concat(labels).Distinct().ToList();
+        // Only explicit, unambiguous release data. Never choose the largest number on a page.
+        var pick = values.Count == 1 ? Pick(values, installed) : null;
+        return (pick, url, candidates);
+    }
+
     public static string? Pick(List<string> found, string installed)
     {
-        int parts = installed.Count(c => c == '.') + 1;
-        long major = long.TryParse(Regex.Match(installed, @"\d+").Value, out var mj) ? mj : -1;
-        IEnumerable<string> c = found;
-        if (installed.Length > 0)
-        {
-            var same = found.Where(v => v.Count(ch => ch == '.') + 1 == parts).ToList();
-            if (same.Count > 0) c = same;
-            if (major >= 0)
-            {
-                var near = c.Where(v => long.TryParse(v.Split('.')[0], out var m0) && m0 >= major && m0 <= major + 5).ToList();
-                if (near.Count > 0) c = near;
-            }
-        }
-        return c.OrderByDescending(x => x, Comparer<string>.Create(Classifier.CompareVersions)).FirstOrDefault();
+        if (found.Count != 1 || !Version.TryParse(installed.TrimStart('v', 'V'), out var local) ||
+            !Version.TryParse(found[0], out var remote) || remote.Major < local.Major ||
+            (long)remote.Major > (long)local.Major + 5) return null;
+        return found[0];
     }
 }
