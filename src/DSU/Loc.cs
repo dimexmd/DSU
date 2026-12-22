@@ -56,6 +56,8 @@ public static class Loc
         ["s_store_d"] = ("Microsoft catalog and winget", "Каталог Microsoft и winget", "Catalogul Microsoft și winget"),
         ["s_choco"] = ("Chocolatey", "Chocolatey", "Chocolatey"),
         ["s_choco_none"] = ("not installed · how to install", "не установлен · как установить", "neinstalat · cum se instalează"),
+        ["s_vendors"] = ("Official websites", "Сайты производителей", "Site-urile producătorilor"),
+        ["src_vendors"] = ("Official versions of Firefox, Thunderbird and TeamViewer", "Официальные версии Firefox, Thunderbird и TeamViewer", "Versiunile oficiale Firefox, Thunderbird și TeamViewer"),
         ["s_web"] = ("Chocolatey.org website", "Сайт Chocolatey.org", "Site-ul Chocolatey.org"),
         ["s_web_d"] = ("new versions missing from winget", "новые версии, которых нет в winget", "versiuni noi care nu sunt în winget"),
         ["s_wu"] = ("Windows Update drivers", "Драйверы из Windows Update", "Drivere din Windows Update"),
@@ -432,6 +434,7 @@ public static class Loc
         ["x_other_ver"] = ("Another version of this program is installed (1638)", "Установлена другая версия этой программы (1638)", "Este instalată altă versiune a programului (1638)"),
         ["x_timeout"] = ("Installation timed out after 30 minutes", "Установка не завершилась за 30 минут", "Instalarea nu s-a terminat în 30 de minute"),
         ["x_uac"] = ("Canceled: administrator privileges were not granted", "Отменено: не получены права администратора", "Anulat: nu s-au primit drepturi de administrator"),
+        ["x_user_context"] = ("Restart DSU without administrator rights and retry", "Запустите DSU без прав администратора и повторите обновление", "Reporniți DSU fără drepturi de administrator și reîncercați"),
         ["x_worker"] = ("Update helper exited unexpectedly", "Помощник обновления завершился неожиданно", "Asistentul de actualizare s-a închis neașteptat"),
         ["x_unknown"] = ("winget error, code {0}", "Ошибка winget, код {0}", "Eroare winget, cod {0}"),
 

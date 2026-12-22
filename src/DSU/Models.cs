@@ -7,11 +7,12 @@ public enum StoreCheck { Pending, NoUpdate, Manual, Failed }
 public sealed class InstalledApp
 {
     public string Name { get; init; } = "";
-    public string Version { get; init; } = "";
+    public string? VendorVersion { get; set; }
+    public string Version { get; set; } = "";
     public string Publisher { get; init; } = "";
     public StoreCheck StoreResult { get; set; }
     public string? PackageArchitecture { get; init; }
-    public string? BundleVersion { get; init; }
+    public string? BundleVersion { get; set; }
     public string? CatalogDiagnostic { get; set; }
     public string? CatalogVersion { get; set; }
 
@@ -142,6 +143,9 @@ public sealed class JobItem
     public PackageOptions Options { get; set; } = new();
     /// <summary>Where the program is installed by the registry: "machine", "user" or "" (unknown).</summary>
     public string InstalledScope { get; set; } = "";
+    internal bool IsWinget => Source != Choco.Src && Source != WinUpdate.Src;
+    internal bool IsUserPackage => IsWinget && (Source == Winget.Store ||
+        Options.Scope == "user" || (Options.Scope == "" && InstalledScope == "user"));
 }
 
 /// <summary>Per-program install settings ("Параметры обновления").</summary>

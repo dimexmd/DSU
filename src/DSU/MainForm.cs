@@ -970,7 +970,7 @@ public sealed partial class MainForm : Form
     {
         if (IsDisposed) return;
         _rows = _state.BuildRows();
-        int upd = _rows.Count(r => Category(r) == Filter.Updates);
+        int upd = RowsFor(Filter.Updates).Count();
         SetNav(View.Programs, "nav_programs", upd);
         SetNav(View.Log, "nav_log", null);
         SetNav(View.About, "nav_about", null);
@@ -1076,7 +1076,8 @@ public sealed partial class MainForm : Form
     };
 
     IEnumerable<ProgramRow> RowsFor(Filter filter) =>
-        filter == Filter.All ? _rows : _rows.Where(r => Category(r) == filter);
+        filter == Filter.All ? _rows : _rows.Where(r => Category(r) == filter ||
+            (filter == Filter.Updates && r.Status == RowStatus.SelfUpdate));
 
     readonly HashSet<RowStatus> _hiddenOther = new();
     bool HasStatusFilter => _filter is Filter.All or Filter.Other;
@@ -2221,6 +2222,7 @@ public sealed partial class MainForm : Form
                 });
         }
         src.Add(chocoRow);
+        src.Add(Tog(Loc.T("s_vendors"), "Firefox, Thunderbird, TeamViewer", s.SourceVendors, v => { s.SourceVendors = v; Applied(); }));
         src.Add(Tog(Loc.T("s_web"), Loc.T("s_web_d"), s.SourceWeb, v => { s.SourceWeb = v; Applied(); }));
         src.Add(Tog(Loc.T("s_wu"), Loc.T("s_wu_d"), s.SourceWinUpdate, v => { s.SourceWinUpdate = v; Applied(); }));
         var studioRow = Tog(Loc.T("s_studio"), Loc.T("s_studio_d"), s.NvidiaStudio, v => { s.NvidiaStudio = v; Applied(); });

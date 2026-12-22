@@ -185,14 +185,6 @@ public sealed partial class MainForm
                 var latest=owner._rows.Single(r=>r.Name=="7-Zip");
                 if (Available(latest)!="26.06" || Source(latest)!="winget") throw new InvalidOperationException("Missing catalog data");
             }
-            var frame=new M.Imaging.RenderTargetBitmap((int)Root.ActualWidth,(int)Root.ActualHeight,96,96,M.PixelFormats.Pbgra32);
-            frame.Render(Root);
-            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") return;
-            Directory.CreateDirectory("ui-check");
-            using var file=File.Create($"ui-check/{theme}-{view}{suffix}{(view==View.Settings && section!=0 ? "-"+section : "")}.png");
-            var png=new M.Imaging.PngBitmapEncoder();
-            png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
-            png.Save(file);
         }
         static M.SolidColorBrush Paint(Color c) => new(M.Color.FromRgb(c.R,c.G,c.B));
         static M.Brush Blue => Paint(Color.FromArgb(9,108,232));
@@ -370,9 +362,12 @@ public sealed partial class MainForm
                 int count=v==View.Programs?owner.RowsFor(Filter.Updates).Count():0;
                 if(count>0)
                 {
+                    var digits=Text(count>99?"99+":count.ToString(),12,true,Color.White);
+                    digits.HorizontalAlignment=W.HorizontalAlignment.Center;
+                    digits.VerticalAlignment=W.VerticalAlignment.Center;
                     var number=new C.Border { Background=Paint(Color.FromArgb(204,45,53)),CornerRadius=new W.CornerRadius(10),
-                        Padding=new W.Thickness(6,2,6,2),VerticalAlignment=W.VerticalAlignment.Center,
-                        Child=Text(count>99?"99+":count.ToString(),12,true,Color.White) };
+                        Height=20,Width=count<10?20:double.NaN,VerticalAlignment=W.VerticalAlignment.Center,
+                        Padding=count<10?new W.Thickness(0):new W.Thickness(6,0,6,0),Child=digits };
                     Dock(line,number,C.Dock.Right);
                 }
                 var labels=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
@@ -548,13 +543,35 @@ public sealed partial class MainForm
                 if(search.Text.Length>0) content.Children.Add(Text(F("search_none",search.Text)));
                 return;
             }
-            foreach (var group in list.GroupBy(r=>r.Status switch {
+            var groups = list.GroupBy(r=>r.Status switch {
                 RowStatus.Game => "group_games", RowStatus.Component => "group_components",
                 RowStatus.SelfUpdate or RowStatus.SelfUpdating => "group_auto", RowStatus.Store => "rs_store",
                 _ => Keys[Array.IndexOf(Categories,Category(r))]
-            }))
+            }).ToList();
+            var order = (State.Settings.ProgramGroupOrder ?? new List<string>())
+                .Concat(groups.Select(g => g.Key)).Distinct().ToList();
+            if (filter == Filter.All)
+                groups = groups.OrderBy(g => order.IndexOf(g.Key)).ToList();
+
+            void Move(int from, int to)
             {
-                var stack = Group(T(group.Key),group.Count());
+                int a = order.IndexOf(groups[from].Key), b = order.IndexOf(groups[to].Key);
+                (order[a], order[b]) = (order[b], order[a]);
+                State.Settings.ProgramGroupOrder = order;
+                State.Settings.Save();
+                RenderRows();
+                var card = (C.Border)content.Children[to];
+                card.UpdateLayout();
+                card.BringIntoView(new W.Rect(0, 0, 1, 36));
+            }
+
+            for (int i = 0; i < groups.Count; i++)
+            {
+                int index = i;
+                var group = groups[i];
+                var stack = Group(T(group.Key),group.Count(),
+                    filter == Filter.All && i > 0 ? () => Move(index, index - 1) : null,
+                    filter == Filter.All && i + 1 < groups.Count ? () => Move(index, index + 1) : null);
                 foreach (var r in group) stack.Children.Add(ProgramLine(r));
             }
             // Only separate adjacent groups. The final card ends at the scrollbar track.
@@ -562,13 +579,26 @@ public sealed partial class MainForm
                 last.Margin=new W.Thickness(0);
         }
 
-        C.StackPanel Group(string name,int n)
+        C.StackPanel Group(string name,int n, Action? up = null, Action? down = null)
         {
             var stack = new C.StackPanel();
             var heading=new C.StackPanel { Orientation=C.Orientation.Horizontal,Margin=new W.Thickness(5,4,0,5) };
             heading.Children.Add(Text(name,15,true));
             heading.Children.Add(new C.Border { Child=Text(n.ToString(),13,true,Accent),Padding=new W.Thickness(9,1,9,1),
                 Background=Paint(Theme.P.AccentSoft),CornerRadius=new W.CornerRadius(12),Margin=new W.Thickness(10,0,0,0) });
+            void Arrow(string label, Action? move)
+            {
+                var button = Button(label, () => move?.Invoke());
+                button.IsEnabled = move != null;
+                button.Margin = new W.Thickness(6,0,0,0);
+                button.Padding = new W.Thickness(6,0,6,0);
+                heading.Children.Add(button);
+            }
+            if (up != null || down != null)
+            {
+                Arrow("↑", up);
+                Arrow("↓", down);
+            }
             var exp = new C.Expander { Header = heading, Content = stack,
                 Foreground = Paint(Theme.P.Text), IsExpanded = !collapsed.Contains(name) };
             exp.Expanded += (_,_)=>collapsed.Remove(name);
@@ -723,7 +753,7 @@ public sealed partial class MainForm
                 "set_theme"=>"moon","set_lang"=>"languages","set_navcolor"=>"palette","theme_restart"=>"rotate-ccw",
                 "s_auto"=>"calendar-check","s_interval"=>"clock","at_start"=>"play","set_autostart"=>"power",
                 "set_close"=>"panel-top-close","set_shortcuts"=>"trash-2","set_notify"=>"bell-ring",
-                "s_winget"=>"terminal","s_store"=>"shopping-bag","s_choco"=>"package","s_web"=>"globe",
+                "s_winget"=>"terminal","s_store"=>"shopping-bag","s_choco"=>"package","s_web" or "s_vendors"=>"globe",
                 "s_nv"=>"monitor-cog","s_studio"=>"brush","s_wu"=>"panels-top-left",
                 "s_selfupd"=>"cloud-download","set_testbuilds"=>"flask-conical",_=>"folder-open" };
             var color=key switch {
@@ -736,7 +766,7 @@ public sealed partial class MainForm
             caption.TextWrapping=W.TextWrapping.Wrap;
             caption.Margin=new W.Thickness(0,0,12,0);
             labels.Children.Add(caption);
-            var help=key switch { "s_interval"=>"interval_hint","s_auto"=>"auto_hint","at_start"=>"at_start_hint",
+            var help=key switch { "s_vendors"=>"src_vendors","s_interval"=>"interval_hint","s_auto"=>"auto_hint","at_start"=>"at_start_hint",
                 "set_theme"=>"theme_hint","set_lang"=>"lang_hint",_=>null };
             if(help!=null) labels.Children.Add(Text(T(help),13,false,Muted));
             line.Children.Add(labels);
@@ -853,6 +883,7 @@ public sealed partial class MainForm
                 if(!choco)sources.Children.Add(Command(T("s_choco_none"),()=>SelfUpdate.OpenUrl("https://chocolatey.org/install")));
                 else if(MainForm._chocoStatus is {} chocoStatus) sources.Children.Add(Note(chocoStatus));
                 if(MainForm._wingetStatus is {} wingetStatus) sources.Children.Insert(2,Note(wingetStatus));
+                Toggle(sources,"s_vendors",s.SourceVendors,v=>s.SourceVendors=v);
                 Toggle(sources,"s_web",s.SourceWeb,v=>s.SourceWeb=v);
                 Toggle(sources,"s_nv",s.SourceNvidia,v=>s.SourceNvidia=v);
                 Toggle(sources,"s_studio",s.NvidiaStudio,v=>s.NvidiaStudio=v,s.SourceNvidia);

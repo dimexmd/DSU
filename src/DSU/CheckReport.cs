@@ -20,6 +20,7 @@ internal sealed class CheckReport
         if (s.SourceMsStore) Sources.Add("s_store", ScanStatus.Pending);
         if (s.SourceNvidia) Sources.Add("s_nv", ScanStatus.Pending);
         if (s.SourceChoco) Sources.Add("s_choco", ScanStatus.Pending);
+        if (s.SourceVendors) Sources.Add("s_vendors", ScanStatus.Pending);
         if (s.SourceWeb) Sources.Add("s_web", ScanStatus.Pending);
         if (s.CustomSources.Count>0) Sources.Add("scan_custom", ScanStatus.Pending);
         if (s.SourceWinUpdate) Sources.Add("s_wu", ScanStatus.Pending);

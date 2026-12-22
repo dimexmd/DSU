@@ -169,16 +169,6 @@ public sealed partial class MainForm
                     {
                         p.Window.UpdateLayout();
                         verified=available.Text=="26.06" && status.Text.Contains(T("card_latest"));
-                        if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true")
-                        {
-                            var root=(C.DockPanel)p.Window.Content;
-                            var frame=new M.Imaging.RenderTargetBitmap((int)root.ActualWidth+44,(int)root.ActualHeight+44,96,96,M.PixelFormats.Pbgra32);
-                            frame.Render(p.Window);
-                            using var output=File.Create($"ui-check/{smoke}-SingleCheck.png");
-                            var png=new M.Imaging.PngBitmapEncoder();
-                            png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
-                            png.Save(output);
-                        }
                         p.Window.Close();
                     }
                 }

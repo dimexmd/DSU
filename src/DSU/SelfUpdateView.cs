@@ -282,13 +282,6 @@ public sealed partial class MainForm
                 steps.Measure(new W.Size(512,1000));
                 steps.Arrange(new W.Rect(steps.DesiredSize));
                 steps.UpdateLayout();
-                if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true") continue;
-                var frame=new M.Imaging.RenderTargetBitmap(512,(int)Math.Ceiling(steps.ActualHeight),96,96,M.PixelFormats.Pbgra32);
-                frame.Render(steps);
-                using var output=File.Create($"ui-check/{theme}-{(restarting?"Restart":"Replace")}.png");
-                var png=new M.Imaging.PngBitmapEncoder();
-                png.Frames.Add(M.Imaging.BitmapFrame.Create(frame));
-                png.Save(output);
             }
         }
     }

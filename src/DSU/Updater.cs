@@ -31,7 +31,7 @@ public static class Updater
         catch { return false; }
     }
 
-    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, bool deleteShortcuts = false, CancellationToken ct = default, Func<bool>? stopBeforeNext = null)
+    public static async Task RunAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, bool deleteShortcuts = false, CancellationToken ct = default, Func<bool>? stopBeforeNext = null, bool elevatedUi = false)
     {
         var shortcutsBefore = deleteShortcuts ? DesktopShortcuts() : null;
         // --ignore-security-hash only works after this admin-only winget setting is on
@@ -58,6 +58,7 @@ public static class Updater
             bool waitedForBusy = false;
             var opts = it.Options;
             bool install = it.Install;
+            bool limited = elevatedUi && it.IsUserPackage;
             // Install types already tried ("" = as winget decides).
             var tried = new HashSet<string> { opts.Scope };
             (string what, string arg, string detail)? firstFail = null;
@@ -94,7 +95,26 @@ public static class Updater
                 else
                 {
                     args = install ? Winget.InstallArgs(it.Id, opts, it.Source) : Winget.UpgradeArgs(it.Id, it.Source, opts);
-                    (code, output) = await Winget.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
+                    if (!limited)
+                    {
+                        (code, output) = await Winget.RunAsync(args, InstallTimeout, ct, tracker.OnSegment);
+                        if (elevatedUi && Winget.Explain(code, output).arg == Winget.UserContextError &&
+                            stopBeforeNext?.Invoke() != true)
+                        {
+                            limited = true;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        try { (code, output) = await LimitedWinget.RunAsync(args, InstallTimeout, ct); }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            report(new JobEvent { Id = it.Id, State = UpdState.Failed,
+                                What = "x_user_context", Detail = ex.Message });
+                            break;
+                        }
+                    }
                     (outcome, what, arg) = Winget.Explain(code, output);
                     // For "install" this code means the id is not in the catalog at all.
                     if (install && what == "x_notinstalled") what = "x_nopackage";

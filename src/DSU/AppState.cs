@@ -191,6 +191,19 @@ public sealed class AppState
         if (r.App?.IsWingetSource == true) return (Loc.T("winget_component"), false);
         try
         {
+            if (Settings.SourceVendors && r.App is { } target && !IsAppIgnored(target) &&
+                (target.Scope != InstallScope.Store || Settings.SourceMsStore))
+            {
+                await VendorVersions.CheckAsync(new[] { target }, CancellationToken.None);
+                if (r.Item == null && !Settings.CustomSources.ContainsKey(target.Name) &&
+                    !Settings.Mappings.ContainsKey(target.Name) && VendorVersions.Offer(target) is { } offer &&
+                    (target.CatalogVersion == null || Classifier.CompareVersions(offer.Available, target.CatalogVersion) > 0))
+                {
+                    SaveCache();
+                    Raise();
+                    return (Loc.F("one_update", name, offer.Available), offer.Status == RowStatus.WebUpdate);
+                }
+            }
             if (r.SourceText == NvidiaSource)
             {
                 await RefreshNvidiaAsync(force: true);
@@ -392,6 +405,14 @@ public sealed class AppState
                 }
                 else
                     rows.Add(new ProgramRow { Name = a.Name, App = a, Status = RowStatus.Unknown, WebUrl = cs.Url, SourceText = csName });
+                continue;
+            }
+            if (Settings.SourceVendors && !IsAppIgnored(a) &&
+                (a.Scope != InstallScope.Store || Settings.SourceMsStore) &&
+                VendorVersions.Offer(a) is { } offer &&
+                (a.CatalogVersion == null || Classifier.CompareVersions(offer.Available, a.CatalogVersion) > 0))
+            {
+                rows.Add(offer);
                 continue;
             }
             if (!IsAppIgnored(a) && IsPlainUnknown(a) && Settings.SourceWeb &&
@@ -824,6 +845,7 @@ public sealed class AppState
         {
             a.Recognized = oldByKey.TryGetValue(a.Key, out var o) ? o.Recognized : a.Scope == InstallScope.Store;
             a.ChocoId = o?.ChocoId;
+            a.VendorVersion = o?.VendorVersion;
             if (a.PackageFamilyName == o?.PackageFamilyName && a.BundleVersion == o?.BundleVersion)
             {
                 a.CatalogVersion = o?.CatalogVersion;
@@ -876,6 +898,15 @@ public sealed class AppState
             var catalogTask = Settings.SourceMsStore
                 ? StoreCatalog.ScanAsync(apps.Where(a => !IsAppIgnored(a)).ToArray(),ct)
                 : Task.CompletedTask;
+
+            if (Settings.SourceVendors)
+            {
+                report.Set("s_vendors", ScanStatus.Running);
+                Stage("s_vendors");
+                report.Set("s_vendors", await VendorVersions.CheckAsync(apps.Where(a => !IsAppIgnored(a) &&
+                    (a.Scope != InstallScope.Store || Settings.SourceMsStore)), ct));
+                ct.ThrowIfCancellationRequested();
+            }
 
             // NVIDIA driver: its own source, works even without winget.
             if (Settings.SourceNvidia)
@@ -1238,6 +1269,29 @@ public sealed class AppState
     // ---- install --------------------------------------------------------------------------
 
     List<UpdateItem>? _jobItems;
+    readonly List<JobItem> _userJobs = new();
+    readonly Dictionary<string, JobItem> _elevatedJobs = new(Cmp);
+
+    void RunUserJobs(List<JobItem> jobs)
+    {
+        var sc = SynchronizationContext.Current;
+        bool delete = Settings.DeleteNewShortcuts;
+        void Report(JobEvent e)
+        {
+            if (sc != null) sc.Post(_ => OnEvent(e), null);
+            else OnEvent(e);
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await Updater.RunAsync(jobs, Report, delete, stopBeforeNext: () => _queueStopping, elevatedUi: Updater.IsAdmin()); }
+            catch
+            {
+                foreach (var job in jobs)
+                    Report(new JobEvent { Id = job.Id, State = UpdState.Failed, What = "x_worker" });
+                Report(new JobEvent { JobDone = true });
+            }
+        });
+    }
     internal IReadOnlyList<UpdateItem> QueueItems => _jobItems ?? new List<UpdateItem>();
     volatile bool _queueStopping;
     internal bool QueueStopping => _queueStopping;
@@ -1288,22 +1342,20 @@ public sealed class AppState
             InstalledScope = Apps.FirstOrDefault(a => a.Key == i.IconKey)?.Scope switch
             {
                 InstallScope.Machine => "machine",
-                InstallScope.User => "user",
+                InstallScope.User or InstallScope.Store => "user",
                 _ => "",
             },
         }).ToList() };
 
-        if (Updater.IsAdmin() || job.Items.All(i => i.Source == Winget.Store))
+        // Keep the original user's context even when UAC uses another account.
+        if (Updater.IsAdmin() || job.Items.All(i => i.IsUserPackage))
         {
-            // Already elevated or only per-user Store updates: install in-process, events come back to the UI thread.
-            var sc = SynchronizationContext.Current;
-            job.DeleteShortcuts = Settings.DeleteNewShortcuts;
-            _ = Task.Run(() => Updater.RunAsync(job.Items, deleteShortcuts: job.DeleteShortcuts, stopBeforeNext: () => _queueStopping, report: e =>
-            {
-                if (sc != null) sc.Post(_ => OnEvent(e), null); else OnEvent(e);
-            }));
+            RunUserJobs(job.Items);
             return;
         }
+        _userJobs.AddRange(job.Items.Where(i => i.IsUserPackage));
+        job.Items.RemoveAll(i => i.IsUserPackage);
+        foreach (var i in job.Items) _elevatedJobs[i.Id] = i;
 
         var dir = Path.Combine(Settings.DataDir, "jobs");
         Directory.CreateDirectory(dir);
@@ -1319,7 +1371,9 @@ public sealed class AppState
         _worker = Worker.StartElevated(job, _jobFile);
         if (_worker == null)
         {
-            foreach (var i in items) Finish(i, UpdState.Failed, "x_uac", "");
+            _queueStopping = true;
+            foreach (var i in items.Where(i => _elevatedJobs.ContainsKey(i.Id)))
+                Finish(i, UpdState.Failed, "x_uac", "");
             EndJob();
             return;
         }
@@ -1362,7 +1416,8 @@ public sealed class AppState
         if (JobRunning && _worker != null && _worker.HasExited)
         {
             // Worker died without saying "done".
-            foreach (var i in _jobItems!.Where(i => i.State is UpdState.Queued or UpdState.Running or UpdState.Waiting).ToList())
+            foreach (var i in _jobItems!.Where(i => _elevatedJobs.ContainsKey(i.Id) &&
+                i.State is UpdState.Queued or UpdState.Running or UpdState.Waiting).ToList())
                 Finish(i, UpdState.Failed, "x_worker", "");
             EndJob();
         }
@@ -1379,7 +1434,17 @@ public sealed class AppState
             return;
         }
         var it = _jobItems.FirstOrDefault(i => Cmp.Equals(i.Id, e.Id));
-        if (it == null) return;
+        if (it == null || it.State is UpdState.Done or UpdState.Failed) return;
+        // Retry only the original request, once, after the elevated worker finishes.
+        if (!_queueStopping && e.State == UpdState.Failed && e.Arg == Winget.UserContextError &&
+            _elevatedJobs.TryGetValue(it.Id, out var retry) && retry.IsWinget)
+        {
+            _elevatedJobs.Remove(it.Id);
+            _userJobs.Add(retry);
+            it.State = UpdState.Queued;
+            Raise();
+            return;
+        }
         if (e.Phase.Length > 0)
         {
             Current = it; CurrentPhase = e.Phase; CurrentPercent = e.Percent;
@@ -1436,6 +1501,15 @@ public sealed class AppState
         try { if (_jobFile != null) File.Delete(_jobFile); } catch { }
         try { if (_progressFile != null) { File.Delete(_progressFile); File.Delete(_progressFile + ".stop"); } } catch { }
         _jobFile = _progressFile = null;
+        _elevatedJobs.Clear();
+        if (!_queueStopping && _userJobs.Count > 0)
+        {
+            var next = _userJobs.ToList();
+            _userJobs.Clear();
+            RunUserJobs(next);
+            return;
+        }
+        _userJobs.Clear();
         var finished = _jobItems ?? new List<UpdateItem>();
         if (finished.Any(i => i.Source == WinUpdate.Src && i.State == UpdState.Done)) _wuDrivers = null;
         foreach (var pending in finished.Where(i => i.State == UpdState.Queued))
@@ -1448,9 +1522,66 @@ public sealed class AppState
         Current = null;
         CurrentPhase = "";
         ProgressChanged?.Invoke();
+        var done = finished.Where(i => i.State == UpdState.Done).ToList();
+        Items.RemoveAll(i => done.Contains(i));
+        SaveCache();
         Raise();
-        // Refresh versions after installing; finished items drop off the list.
-        _ = CheckAsync(notify: false);
+        if (done.Count == 0) return;
+        _ = RefreshInstalledAsync(done);
+    }
+
+    async Task RefreshInstalledAsync(List<UpdateItem> done)
+    {
+        // A local inventory refresh covers non-winget installers without polling every catalog.
+        if (done.Any(i => i.Source == Choco.Src || i.Source == WinUpdate.Src))
+        {
+            try { await QuickRescanAsync(force: true); } catch { }
+            return;
+        }
+        var snapshot = Apps;
+        foreach (var item in done)
+        {
+            if (Checking || JobRunning || Apps != snapshot) return;
+            var app = snapshot.FirstOrDefault(a => a.Key == item.IconKey);
+            try
+            {
+                var entries = await Winget.ListOneAsync(item.Id, item.Name);
+                if (Checking || JobRunning || Apps != snapshot) return;
+                var entry = entries.FirstOrDefault(e => Cmp.Equals(e.Id, item.Id) &&
+                    (e.Source.Length == 0 || Cmp.Equals(e.Source, item.Source)));
+                if (entry == null) continue;
+                if (entry.Available.Length > 0 && entry.Available != item.Available &&
+                    Classifier.CompareVersions(entry.Available, entry.Version) > 0 &&
+                    !Items.Any(i => Cmp.Equals(i.Id, item.Id)))
+                {
+                    Items.Add(new UpdateItem
+                    {
+                        Id = item.Id, Name = item.Name, Source = item.Source, IconKey = item.IconKey,
+                        Current = entry.Version, Available = entry.Available, Mapped = item.Mapped,
+                        State = IsSelfUpdating(item.Id, item.Name) ? UpdState.SelfUpdating : UpdState.Available,
+                        Ignored = Settings.Ignored.Contains(item.Id, Cmp),
+                        Skipped = Settings.SkippedVersions.TryGetValue(item.Id, out var skipped) && skipped == entry.Available
+                    });
+                    SaveCache();
+                    Raise();
+                }
+                if (app == null || Classifier.CompareVersions(entry.Version, app.Version) <= 0) continue;
+                var oldKey = app.Key;
+                app.Version = entry.Version;
+                if (app.Scope == InstallScope.Store)
+                {
+                    app.BundleVersion = null;
+                    app.CatalogVersion = null;
+                    app.CatalogDiagnostic = null;
+                    app.StoreResult = StoreCheck.NoUpdate;
+                }
+                if (IconsByKey.Remove(oldKey, out var icon)) IconsByKey[app.Key] = icon;
+                foreach (var other in Items.Where(i => i.IconKey == oldKey)) other.IconKey = app.Key;
+                SaveCache();
+                Raise();
+            }
+            catch { /* The next scheduled scan reconciles unavailable packages. */ }
+        }
     }
 
     // ---- running programs -----------------------------------------------------------------

@@ -1,5 +1,11 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0.2
+
+- Updates includes newer versions of self-updating apps. These stay outside bulk installation. Use the arrows in All Programs to reorder groups in WPF.
+- Official websites checks release versions for stable Firefox, Thunderbird and TeamViewer 15. You can disable this source in Settings. A publisher release may precede availability in Microsoft Store. DSU keeps Store installations on their original channel.
+- Per-user updates run separately from elevated tasks. DSU retries winget error 0x8A15007D once without elevation and skips the full catalog scan after installation.
+
 ## 2.0.1
 
 Select individual updates or all eligible programs from the table. The download button shows the total selection across filters. Hover over a program name to see its path and click to open its folder when available.

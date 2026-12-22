@@ -104,6 +104,7 @@ public static class Winget
         catch { return null; }
     }
 
+    internal const string UserContextError = "0x8A15007D";
     public const int TimeoutCode = -1;
 
     const string Common = "--accept-source-agreements --disable-interactivity";

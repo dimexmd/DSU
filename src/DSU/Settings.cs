@@ -26,6 +26,7 @@ public sealed class Settings
     public int NavWidth { get; set; } = 230;
     /// <summary>Statuses unticked in the "Статус" column filter.</summary>
     public List<string> HiddenStatuses { get; set; } = new();
+    public List<string> ProgramGroupOrder { get; set; } = new();
     /// <summary>Column widths per list view, in logical (96 dpi) pixels.</summary>
     public Dictionary<string, int[]> ColumnWidths { get; set; } = new();
     public bool CheckSelfUpdate { get; set; } = true;
@@ -36,6 +37,7 @@ public sealed class Settings
     /// <summary>Microsoft Store apps (also through winget).</summary>
     public bool SourceMsStore { get; set; } = true;
     /// <summary>Ask the Chocolatey catalog about programs winget doesn't know (version only).</summary>
+    public bool SourceVendors { get; set; } = true;
     public bool SourceWeb { get; set; } = true;
     /// <summary>Chocolatey installed on this PC: check and update the programs installed through it.</summary>
     public bool SourceChoco { get; set; } = true;
