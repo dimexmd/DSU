@@ -26,37 +26,33 @@ internal static class VendorVersions
 
     static async Task<string?> Fetch(string product, Dictionary<string, Task<string>> pages, CancellationToken ct)
     {
-        try
+        if (PublisherFeeds.All.TryGetValue(product, out var feed))
         {
-            if (PublisherFeeds.All.TryGetValue(product, out var feed))
+            Task<string> request;
+            lock (pages)
             {
-                Task<string> request;
-                lock (pages)
-                {
-                    if (!pages.TryGetValue(feed.Url, out request!))
-                        pages[feed.Url] = request = Http.GetStringAsync(feed.Url, ct);
-                }
-                return PublisherFeeds.Read(product, await request);
+                if (!pages.TryGetValue(feed.Url, out request!))
+                    pages[feed.Url] = request = Http.GetStringAsync(feed.Url, ct);
             }
-            if (product.Contains('/')) return await SourceCatalog.LatestAsync(product, ct);
-            if (product == "TeamViewer")
-            {
-                var html = (await Http.GetStringAsync(TeamViewer, ct)).Replace("\\\"", "\"");
-                var match = Regex.Match(html, @"""versionNumber""\s*:\s*\{\s*""value""\s*:\s*""(15\.\d+\.\d+)""\s*\}\s*,\s*""downloadItemsList""");
-                return match.Success ? match.Groups[1].Value : null;
-            }
-            var url = Mozilla + product.ToLowerInvariant() + "_versions.json";
-            using var json = JsonDocument.Parse(await Http.GetStringAsync(url, ct));
-            var version = json.RootElement.GetProperty("LATEST_" + product.ToUpperInvariant() + "_VERSION").GetString();
-            return version != null && Regex.IsMatch(version, @"^\d+\.\d+(\.\d+)?$") ? version : null;
+            return PublisherFeeds.Read(product, await request);
         }
-        catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+        if (product.Contains('/')) return await SourceCatalog.LatestAsync(product, ct);
+        if (product == "TeamViewer")
+        {
+            var html = (await Http.GetStringAsync(TeamViewer, ct)).Replace("\\\"", "\"");
+            var match = Regex.Match(html, @"""versionNumber""\s*:\s*\{\s*""value""\s*:\s*""(15\.\d+\.\d+)""\s*\}\s*,\s*""downloadItemsList""");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+        var url = Mozilla + product.ToLowerInvariant() + "_versions.json";
+        using var json = JsonDocument.Parse(await Http.GetStringAsync(url, ct));
+        var version = json.RootElement.GetProperty("LATEST_" + product.ToUpperInvariant() + "_VERSION").GetString();
+        return version != null && Regex.IsMatch(version, @"^\d+\.\d+(\.\d+)?$") ? version : null;
     }
 
     static readonly SemaphoreSlim Slots = new(4);
 
     internal static async Task<ScanStatus> CheckAsync(IEnumerable<InstalledApp> apps, CancellationToken ct,
-        IReadOnlyList<InstalledApp>? previous = null)
+        IReadOnlyList<InstalledApp>? previous = null, CheckReport? report = null)
     {
         var candidates = apps.ToArray();
         if (candidates.Length == 0) return ScanStatus.Skipped;
@@ -66,7 +62,8 @@ internal static class VendorVersions
         if (groups.Length == 0) return ScanStatus.Skipped;
 
         var pages = new Dictionary<string, Task<string>>();
-        var results = await Task.WhenAll(groups.Select(async group =>
+        var failures = new string?[groups.Length];
+        var results = await Task.WhenAll(groups.Select(async (group, index) =>
         {
             var key = group.Key!;
             var repo = key.Contains('/') || PublisherFeeds.All.ContainsKey(key) ? key : null;
@@ -77,7 +74,23 @@ internal static class VendorVersions
             if (version == null)
             {
                 await Slots.WaitAsync(ct);
-                try { version = await Fetch(key, pages, ct); }
+                try
+                {
+                    version = await Fetch(key, pages, ct);
+                    if (version == null) failures[index] = Loc.T("vendor_parse");
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    failures[index] = ex switch
+                    {
+                        OperationCanceledException => Loc.T("vendor_timeout"),
+                        HttpRequestException { StatusCode: { } code } => $"HTTP {(int)code}",
+                        HttpRequestException => Loc.T("vendor_network"),
+                        JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException =>
+                            Loc.T("vendor_parse"),
+                        _ => ex.GetType().Name
+                    };
+                }
                 finally { Slots.Release(); }
             }
             ct.ThrowIfCancellationRequested();
@@ -91,7 +104,11 @@ internal static class VendorVersions
             }
             return version == null ? ScanStatus.Error : saved == null ? ScanStatus.Finished : ScanStatus.Cached;
         }));
-        return results.Contains(ScanStatus.Error) ? ScanStatus.Error :
+        var issues = groups.Select((group, i) => failures[i] == null ? null :
+            $"{group.First().Name} — {failures[i]}").OfType<string>().ToArray();
+        report?.SetVendorDetails(results.Length, issues);
+        return issues.Length == results.Length ? ScanStatus.Error :
+            issues.Length > 0 ? ScanStatus.Partial :
             results.All(s => s == ScanStatus.Cached) ? ScanStatus.Cached : ScanStatus.Finished;
     }
 

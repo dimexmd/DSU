@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace DSU;
 
-internal enum ScanStatus { Pending, Running, Finished, Cached, Skipped, Error, Stopped }
+internal enum ScanStatus { Pending, Running, Finished, Partial, Cached, Skipped, Error, Stopped }
 
 internal sealed class CheckReport
 {
@@ -13,6 +13,16 @@ internal sealed class CheckReport
     public int Candidates { get; set; }
     public int Completed => Sources.Values.Count(v => v is not (ScanStatus.Pending or ScanStatus.Running or ScanStatus.Stopped));
     public bool HasErrors => Failed || Sources.ContainsValue(ScanStatus.Error);
+
+    public bool HasWarnings => Sources.ContainsValue(ScanStatus.Partial);
+    public string? VendorDetails { get; private set; }
+    public string VendorCount { get; private set; } = "";
+
+    public void SetVendorDetails(int total, string[] issues)
+    {
+        VendorCount = $"{total - issues.Length}/{total}";
+        VendorDetails = issues.Length == 0 ? null : string.Join(Environment.NewLine, issues);
+    }
 
     public CheckReport(Settings s)
     {
@@ -42,11 +52,12 @@ internal sealed class CheckReport
         {
             ScanStatus.Cached => Loc.T("scan_cached"),
             ScanStatus.Skipped => Loc.T("scan_skip"),
+            ScanStatus.Partial => Loc.T("vendor_partial") + " " + VendorCount + "  " + Duration(pair.Key),
             ScanStatus.Error => Loc.T("res_fail") + "  " + Duration(pair.Key),
             ScanStatus.Stopped => Loc.T("scan_cancelled") + "  " + Duration(pair.Key),
             ScanStatus.Running => Loc.T("sub_checking") + "  " + Duration(pair.Key),
             _ => Duration(pair.Key)
-        })));
+        }))) + (VendorDetails == null ? "" : Environment.NewLine + VendorDetails);
 
     public void Pause(string key)
     {

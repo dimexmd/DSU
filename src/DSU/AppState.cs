@@ -1027,7 +1027,7 @@ public sealed class AppState
                         Name = a.Name, Publisher = a.Publisher, Scope = a.Scope, Version = a.Version,
                         PackageArchitecture = a.PackageArchitecture, PackageFamilyName = a.PackageFamilyName, WingetId = a.WingetId
                     }).ToArray();
-                    var status = await VendorVersions.CheckAsync(snapshots, ct, Apps);
+                    var status = await VendorVersions.CheckAsync(snapshots, ct, Apps, report);
                     ct.ThrowIfCancellationRequested();
                     report.Set("s_vendors", status);
                     if (Report != report || !Settings.SourceVendors) return;

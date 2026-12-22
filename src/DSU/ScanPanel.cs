@@ -88,7 +88,7 @@ public sealed partial class MainForm
             HideScan();
             shown=report;
             finished=done;
-            closeAt=DateTime.UtcNow.AddSeconds(report.HasErrors?9:4);
+            closeAt=DateTime.UtcNow.AddSeconds(report.HasErrors || report.HasWarnings ? 9 : 4);
             scroll.Visibility=W.Visibility.Collapsed;
             scanLayer.Visibility=W.Visibility.Visible;
             var body=new C.DockPanel();
@@ -97,7 +97,7 @@ public sealed partial class MainForm
             var dial=new C.Grid { Width=136,Height=136,Margin=new W.Thickness(0,0,0,10) };
             dial.Children.Add(new System.Windows.Shapes.Ellipse { Stroke=Paint(Theme.P.Border),StrokeThickness=8 });
             ring.StrokeThickness=8;
-            ring.Stroke=Paint(done && report.HasErrors ? Orange : done && !report.Cancelled ? Green : Accent);
+            ring.Stroke=Paint(done && (report.HasErrors || report.HasWarnings) ? Orange : done && !report.Cancelled ? Green : Accent);
             ring.StrokeDashCap=M.PenLineCap.Round;
             ring.RenderTransformOrigin=new W.Point(.5,.5);
             ring.RenderTransform=new M.RotateTransform(-90);
@@ -186,7 +186,7 @@ public sealed partial class MainForm
             double fraction=total==0 ? finished && !report.Cancelled ? 1 : 0 : (double)count/total;
             ring.StrokeDashArray= new M.DoubleCollection { length*fraction, length };
             ring.Visibility=fraction==0 ? W.Visibility.Hidden : W.Visibility.Visible;
-            stageLabel.Text=finished ? T(report.Cancelled?"scan_cancelled":report.HasErrors?"scan_partial":"scan_done") :
+            stageLabel.Text=finished ? T(report.Cancelled?"scan_cancelled":report.HasErrors?"scan_partial":report.HasWarnings?"vendor_warning":"scan_done") :
                 State.Stopping ? T("scan_stopping") : T(State.CheckStage);
             elapsed.Text=total>0 ? T("scan_count")+"   ·   "+report.Clock.Elapsed.ToString(@"mm\:ss") : T("scan_local");
             found.Text=finished ? report.Cancelled ? T("scan_previous") : report.Failed ? State.LastError ?? T("scan_partial") :
@@ -199,6 +199,7 @@ public sealed partial class MainForm
                 var (text,color)=status switch {
                     ScanStatus.Finished=>("scan_ready",Green),
                     ScanStatus.Running=>("sub_checking",Accent),
+                    ScanStatus.Partial=>("vendor_partial",Orange),
                     ScanStatus.Error=>("res_fail",Red),
                     ScanStatus.Cached=>("scan_cached",Accent),
                     ScanStatus.Stopped=>("scan_cancelled",Muted),
@@ -207,6 +208,11 @@ public sealed partial class MainForm
                 };
                 label.Text=status is ScanStatus.Cached or ScanStatus.Skipped or ScanStatus.Pending
                     ? T(text) : $"{report.Duration(key)}   ·   {T(text)}";
+                if (key == "s_vendors" && report.VendorDetails != null)
+                {
+                    label.Text += "  " + report.VendorCount;
+                    badge.ToolTip = report.VendorDetails;
+                }
                 label.Foreground=Paint(color);
                 badge.Background=Paint(color.Blend(Theme.P.Panel,.12f));
             }

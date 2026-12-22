@@ -8,6 +8,13 @@ public sealed partial class MainForm
 {
     static void VerifyPublisherSources()
     {
+        var report = new CheckReport(new Settings { SourceVendors = true });
+        report.SetVendorDetails(3, new[] { "Example — HTTP 503" });
+        report.Set("s_vendors", ScanStatus.Partial);
+        report.Finish();
+        if (report.HasErrors || !report.HasWarnings || report.VendorCount != "2/3" ||
+            !report.Timings().Contains("Example — HTTP 503"))
+            throw new InvalidDataException("Partial publisher checks");
         static string? Page(string body) => CustomSources.ReadPage(body, "2.0", "https://example.org/", "Example").version;
         if (Page("<b>Example 2.1</b> (99.9 MB)") != "2.1" ||
             Page("<script type='application/ld+json'>{\"softwareVersion\":\"2.3\"}</script>") != "2.3" ||
