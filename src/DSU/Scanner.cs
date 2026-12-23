@@ -130,8 +130,14 @@ public static class Scanner
             };
             using var p = Process.Start(psi);
             if (p == null) return res;
-            var json = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(30000);
+            // A stuck PowerShell must not hold the whole check.
+            var read = p.StandardOutput.ReadToEndAsync();
+            if (!read.Wait(TimeSpan.FromMinutes(2)))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                return res;
+            }
+            var json = read.Result;
             if (string.IsNullOrWhiteSpace(json)) return res;
             using var doc = JsonDocument.Parse(json);
             IEnumerable<JsonElement> items = doc.RootElement.ValueKind == JsonValueKind.Array

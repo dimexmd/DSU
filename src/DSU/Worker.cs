@@ -39,6 +39,9 @@ public static class Worker
         }
         catch
         {
+            // Items already finished keep their result: the window ignores a second one.
+            foreach (var item in job.Items)
+                Write(new JobEvent { Id = item.Id, State = UpdState.Failed, What = "x_worker" });
             Write(new JobEvent { JobDone = true });
             return 1;
         }

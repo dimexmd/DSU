@@ -124,7 +124,8 @@ public static class Winget
     {
         var (code, output) = await RunAsync($"upgrade --include-unknown {Common}", TimeSpan.FromMinutes(5), ct);
         ct.ThrowIfCancellationRequested();
-        if(code!=0) failed?.Invoke();
+        // "Nothing to update" is an answer, not a failure.
+        if(code is not (0 or E_NO_APPLICABLE or E_NOT_INSTALLED)) failed?.Invoke();
         SaveLast("winget-upgrade.txt", output);
         return ParseTable(output).Where(e => e.Id.Length > 0 && e.Available.Length > 0).ToList();
     }
@@ -305,7 +306,10 @@ public static class Winget
     public static Task<(int code, string output)> ExportAsync(string file) =>
         RunAsync($"export -o \"{file}\" {Common}", TimeSpan.FromMinutes(5));
 
-    /// <summary>Reads a bundle (winget export format): (id, source) pairs.</summary>
+    // The file may come from someone else and its ids end up in an elevated command line.
+    static readonly Regex BundleId = new(@"\A[\p{L}\d][\p{L}\d.+_-]{0,199}\z");
+
+    /// <summary>Reads a bundle (winget export format): (id, source) pairs. Unsafe ids are skipped.</summary>
     public static List<(string id, string source)> ReadBundle(string file)
     {
         var res = new List<(string, string)>();
@@ -316,7 +320,8 @@ public static class Winget
             var src = s.TryGetProperty("SourceDetails", out var d) && d.TryGetProperty("Name", out var n) ? n.GetString() ?? "winget" : "winget";
             if (s.TryGetProperty("Packages", out var pk))
                 foreach (var p in pk.EnumerateArray())
-                    if (p.TryGetProperty("PackageIdentifier", out var id) && id.GetString() is { Length: > 0 } v)
+                    if (p.TryGetProperty("PackageIdentifier", out var id) && id.GetString() is { Length: > 0 } v &&
+                        BundleId.IsMatch(v) && BundleId.IsMatch(src))
                         res.Add((v, src));
         }
         return res;
@@ -348,6 +353,15 @@ public static class Winget
     /// installed package with this id (in the chosen install type, if one was given).</summary>
     public const int E_NOT_INSTALLED = unchecked((int)0x8A150014);
     const int E_IN_USE = unchecked((int)0x8A150101);
+    // winget replaces the installer's own 1618 / 3010 / 1641 / 1602 / 1638 with these codes.
+    const int E_INSTALL_BUSY = unchecked((int)0x8A150102);
+    const int E_FILE_IN_USE = unchecked((int)0x8A150103);
+    const int E_REBOOT_FINISH = unchecked((int)0x8A150109);
+    const int E_REBOOT_FIRST = unchecked((int)0x8A15010A);
+    const int E_REBOOT_STARTED = unchecked((int)0x8A15010B);
+    const int E_USER_CANCELLED = unchecked((int)0x8A15010C);
+    const int E_OTHER_VERSION = unchecked((int)0x8A15010D);
+    const int E_IN_USE_BY_APP = unchecked((int)0x8A150111);
     const int E_FILE_NOT_FOUND = unchecked((int)0x80070002);
     const int E_MSIX_IN_USE = unchecked((int)0x80073D02);
     const int E_CANCELLED = 1223;
@@ -381,15 +395,16 @@ public static class Winget
 
         return effective switch
         {
-            1618 => (Outcome.Busy, "x_busy_retry", ""),
-            3010 or 1641 => (Outcome.Ok, "x_reboot", ""),
-            1602 or E_CANCELLED => (Outcome.Failed, "x_cancel", ""),
+            1618 or E_INSTALL_BUSY => (Outcome.Busy, "x_busy_retry", ""),
+            3010 or 1641 or E_REBOOT_FINISH or E_REBOOT_STARTED => (Outcome.Ok, "x_reboot", ""),
+            E_REBOOT_FIRST => (Outcome.Failed, "x_reboot_first", ""),
+            1602 or E_CANCELLED or E_USER_CANCELLED => (Outcome.Failed, "x_cancel", ""),
             1603 => (Outcome.Failed, "x_fatal", ""),
-            1638 => (Outcome.Failed, "x_other_ver", ""),
+            1638 or E_OTHER_VERSION => (Outcome.Failed, "x_other_ver", ""),
             E_HASH => (Outcome.Failed, "x_hash", ""),
             E_NO_APPLICABLE or E_NO_INSTALLER => (Outcome.Failed, "x_noapplicable", ""),
             E_NOT_INSTALLED => (Outcome.Failed, "x_notinstalled", ""),
-            E_IN_USE or E_MSIX_IN_USE => (Outcome.Failed, "x_inuse", ""),
+            E_IN_USE or E_FILE_IN_USE or E_IN_USE_BY_APP or E_MSIX_IN_USE => (Outcome.Failed, "x_inuse", ""),
             E_FILE_NOT_FOUND => (Outcome.Failed, "x_notfound", ""),
             _ => (Outcome.Failed, "x_unknown", $"0x{effective:X8}"),
         };

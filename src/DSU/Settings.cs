@@ -100,15 +100,43 @@ public sealed class Settings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                // The serializer creates its own dictionaries, without the case-insensitive comparer.
+                s.SourceChoice = IgnoreCase(s.SourceChoice);
+                s.Mappings = IgnoreCase(s.Mappings);
+                s.CustomSources = IgnoreCase(s.CustomSources);
+                s.PackageOptions = IgnoreCase(s.PackageOptions);
+                s.SkippedVersions = IgnoreCase(s.SkippedVersions);
+                return s;
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep the damaged file: the next Save would overwrite the user's lists for good.
+            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
         }
         catch { }
         return new Settings();
     }
 
+    static Dictionary<string, T> IgnoreCase<T>(Dictionary<string, T>? source)
+    {
+        var res = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        if (source != null) foreach (var (k, v) in source) res[k] = v;
+        return res;
+    }
+
     public void Save()
     {
-        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Opt)); } catch { }
+        // Through a temporary file: a power cut while writing must not leave half of the settings.
+        var temp = FilePath + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, Opt));
+            File.Move(temp, FilePath, overwrite: true);
+        }
+        catch { }
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

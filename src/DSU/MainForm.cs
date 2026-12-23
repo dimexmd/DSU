@@ -1288,9 +1288,9 @@ public sealed partial class MainForm : Form
     /// <summary>"✓ Проверено в 14:25 (00:25) · программ: 69 · следующая в 20:25"</summary>
     string CheckedLine()
     {
-        if (_state.Settings.LastCheck is not { } t) return Loc.T("sub_never");
-        var line = Loc.F("sub_checked_at", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
-        if (_state.LastCheckDuration is { } d) line += $" ({(int)d.TotalMinutes:00}:{d.Seconds:00})";
+        if (_state.Settings.LastCheck is not { } t) return Loc.T(_state.Offline ? "sub_offline_first" : "sub_never");
+        var line = Loc.F(_state.Offline ? "sub_offline" : "sub_checked_at", t.ToString(t.Date == DateTime.Today ? "HH:mm" : "dd.MM.yyyy HH:mm"));
+        if (!_state.Offline && _state.LastCheckDuration is { } d) line += $" ({(int)d.TotalMinutes:00}:{d.Seconds:00})";
         line += " · " + Loc.F("sub_programs", _rows.Count);
         if (_state.Settings.AutoCheck && _state.NextCheck is { } n)
             line += " · " + Loc.F("sb_next", n.ToString(n.Date == DateTime.Today ? "HH:mm" : "dd.MM HH:mm"));

@@ -26,6 +26,12 @@ public sealed class AppState
     /// <summary>Result of the last DSU self-check, readable (shown in settings).</summary>
     public string SelfStatus { get; private set; } = "";
     public DateTime? NextCheck { get; set; }
+    /// <summary>winget's catalog could not be read: the list shows the updates of the last good check.</summary>
+    public bool Offline { get; private set; }
+    int _offlineChecks;
+    /// <summary>Sooner than the usual schedule while offline: 15 minutes, 30 minutes, then hourly.</summary>
+    internal TimeSpan? RetryDelay => !Offline ? null
+        : TimeSpan.FromMinutes(_offlineChecks <= 1 ? 15 : _offlineChecks == 2 ? 30 : 60);
     /// <summary>How long the last check took (this session only).</summary>
     public TimeSpan? LastCheckDuration { get; private set; }
     DateTime _checkStarted;
@@ -498,6 +504,37 @@ public sealed class AppState
         return rows;
     }
 
+    /// <summary>
+    /// Updates of the last good check for a source that didn't answer now. Programs removed or updated
+    /// in the meantime are left out.
+    /// </summary>
+    internal static List<UpdateItem> CarryOver(IEnumerable<UpdateItem> old, List<InstalledApp> oldApps, List<InstalledApp> apps)
+    {
+        var res = new List<UpdateItem>();
+        foreach (var i in old)
+        {
+            if (i.State is not (UpdState.Available or UpdState.Failed or UpdState.SelfUpdating)) continue;
+            var key = i.IconKey;
+            var current = i.Current;
+            if (key != null && !apps.Any(a => a.Key == key))
+            {
+                var name = oldApps.FirstOrDefault(a => a.Key == key)?.Name;
+                var app = apps.FirstOrDefault(a => Cmp.Equals(a.Name, name));
+                if (app == null || Classifier.CompareVersions(app.Version, i.Available) >= 0) continue;
+                key = app.Key;
+                current = app.Version;
+            }
+            res.Add(new UpdateItem
+            {
+                Name = i.Name, Id = i.Id, Current = current, Available = i.Available, Source = i.Source,
+                State = i.State, Note = i.Note, Ignored = i.Ignored, Skipped = i.Skipped, IconKey = key, Mapped = i.Mapped,
+                AltSource = i.AltSource, AltId = i.AltId, AltName = i.AltName,
+                AltAvailable = i.AltAvailable, AltCurrent = i.AltCurrent,
+            });
+        }
+        return res;
+    }
+
     // ---- Chocolatey ------------------------------------------------------------------------------
 
     /// <summary>
@@ -527,7 +564,12 @@ public sealed class AppState
         List<ChocoOutdated> outdated;
         try { outdated = await Choco.GetOutdatedAsync(ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { Report?.Set("s_choco",ScanStatus.Error); return res; }
+        catch
+        {
+            Report?.Set("s_choco",ScanStatus.Error);
+            return CarryOver(Items.Where(i => i.Source == Choco.Src && pkgs.Any(p => Cmp.Equals(p.Id, i.Id) &&
+                Classifier.CompareVersions(p.Version, i.Available) < 0)), Apps, apps);
+        }
         ct.ThrowIfCancellationRequested();
         Report?.Set("s_choco",ScanStatus.Finished);
         var titles = pkgs.GroupBy(p => p.Id, Cmp).ToDictionary(g => g.Key, g => g.First().Title, Cmp);
@@ -954,12 +996,19 @@ public sealed class AppState
             SaveCache();
             if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
         }
+        else
+        {
+            // Windows Update didn't answer: keep what it offered last time.
+            Items.AddRange(previous.Where(d => d.State is UpdState.Available or UpdState.Failed &&
+                !Items.Any(i => Cmp.Equals(i.Id, d.Id))).ToList());
+            SaveCache();
+        }
         Raise();
     }
 
     public async Task CheckAsync(bool notify)
     {
-        if (Checking || JobRunning) return;
+        if (Checking || JobRunning || Preparing) return;
         using var cancellation = new CancellationTokenSource();
         var ct = cancellation.Token;
         _scan = cancellation;
@@ -1089,6 +1138,7 @@ public sealed class AppState
                 _scan = null;
                 Stage("chk_icons");
                 Apps = apps;
+                Offline = false;
                 Items.RemoveAll(i => i.Source == WinUpdate.Src);
                 committed = true;
                 SaveCache();
@@ -1106,11 +1156,12 @@ public sealed class AppState
             Stage("chk_winget");
             var ids = await Winget.GetExportIdsAsync(ct);
             ct.ThrowIfCancellationRequested();
-            var ups = (await Winget.GetUpgradesAsync(ct,()=>report.Set("s_winget",ScanStatus.Error)))
+            bool wingetFailed = false, listFailed = false;
+            var ups = (await Winget.GetUpgradesAsync(ct,()=>{ wingetFailed = true; report.Set("s_winget",ScanStatus.Error); }))
                 .Where(u => u.Source.Equals("msstore", StringComparison.OrdinalIgnoreCase) ? Settings.SourceMsStore : Settings.SourceWinget)
                 .ToList();
             ct.ThrowIfCancellationRequested();
-
+            wingetFailed &= Settings.SourceWinget && ups.Count == 0;
 
             bool storeOk = false;
             if (Settings.SourceMsStore)
@@ -1128,7 +1179,7 @@ public sealed class AppState
                 ups.AddRange(store.Rows.Where(u => seen.Add(u.Id)));
             }
             Stage("chk_compare");
-            var list = await Winget.GetListAsync(ct,()=>report.Set("s_winget",ScanStatus.Error));
+            var list = await Winget.GetListAsync(ct,()=>{ listFailed = true; report.Set("s_winget",ScanStatus.Error); });
             ct.ThrowIfCancellationRequested();
             report.Set("s_winget",ScanStatus.Finished);
 
@@ -1170,6 +1221,18 @@ public sealed class AppState
                     a.Recognized = a.Scope == InstallScope.Store ||
                                    (a.Scope != InstallScope.Portable && known.Any(k => Scanner.SameApp(k, a.Name)));
             });
+
+            if (listFailed && list.Count == 0)
+            {
+                // Without winget's list every program would turn into "not recognized".
+                var before = Apps.GroupBy(a => a.Name, Cmp).ToDictionary(g => g.Key, g => g.First(), Cmp);
+                foreach (var a in apps)
+                {
+                    if (a.Scope == InstallScope.Portable || !before.TryGetValue(a.Name, out var o)) continue;
+                    a.Recognized |= o.Recognized;
+                    a.WingetId = o.WingetId;
+                }
+            }
 
             if (Settings.SourceVendors || Settings.SourceWinget)
             {
@@ -1220,6 +1283,13 @@ public sealed class AppState
                 }
                 items.Add(it);
             }
+
+            void Keep(IEnumerable<UpdateItem> old) =>
+                items.AddRange(CarryOver(old, Apps, apps).Where(o => !items.Any(i => Cmp.Equals(i.Id, o.Id))));
+            if (wingetFailed)
+                Keep(Items.Where(i => i.Source != Choco.Src && i.Source != WinUpdate.Src && i.Source != Winget.Store &&
+                    (!i.Mapped || Settings.Mappings.Values.Contains(i.Id, Cmp))));
+            if (Settings.SourceMsStore && !storeOk) Keep(Items.Where(i => i.Source == Winget.Store));
 
             if (Settings.Mappings.Count > 0) { report.Set("s_winget",ScanStatus.Running); Stage("chk_mapped"); }
             // Programs the user mapped to a winget id by hand: compare with the newest version there.
@@ -1331,7 +1401,9 @@ public sealed class AppState
                 .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
             committed = true;
-            Settings.LastCheck = DateTime.Now;
+            Offline = wingetFailed;
+            _offlineChecks = wingetFailed ? _offlineChecks + 1 : 0;
+            if (!wingetFailed) Settings.LastCheck = DateTime.Now;
 
             var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
             if (NewNvidiaDriver() is { } nvNew) fresh.Add(nvNew);
@@ -1445,22 +1517,30 @@ public sealed class AppState
     readonly StringBuilder _partial = new();
     System.Windows.Forms.Timer? _poll;
 
+    /// <summary>The "close running programs?" question is open: a scheduled check or a second batch must not start.</summary>
+    internal bool Preparing { get; private set; }
+
     /// <param name="askClose">Shows running programs; returns true = close them, false = keep, null = cancel.</param>
     public async Task StartUpdatesAsync(List<UpdateItem> requested, Func<List<string>, bool?> askClose)
     {
-        if (JobRunning || Checking) return;
+        if (JobRunning || Checking || Preparing) return;
         var items = requested
             .Where(i => i.State is UpdState.Available or UpdState.Failed or UpdState.SelfUpdating && !i.Id.EndsWith('…'))
             .ToList();
         if (items.Count == 0) return;
 
-        var running = await Task.Run(() => FindRunning(items));
-        if (running.Count > 0)
+        Preparing = true;
+        try
         {
-            var answer = askClose(running.Select(r => r.app).Distinct().ToList());
-            if (answer == null) return;
-            if (answer == true) await Task.Run(() => CloseAll(running.Select(r => r.proc)));
+            var running = await Task.Run(() => FindRunning(items));
+            if (running.Count > 0)
+            {
+                var answer = askClose(running.Select(r => r.app).Distinct().ToList());
+                if (answer == null) return;
+                if (answer == true) await Task.Run(() => CloseAll(running.Select(r => r.proc)));
+            }
         }
+        finally { Preparing = false; }
 
         foreach (var i in items) { i.State = UpdState.Queued; i.Note = ""; }
         _queueStopping = false;
@@ -1493,18 +1573,29 @@ public sealed class AppState
         job.Items.RemoveAll(i => i.IsUserPackage);
         foreach (var i in job.Items) _elevatedJobs[i.Id] = i;
 
-        var dir = Path.Combine(Settings.DataDir, "jobs");
-        Directory.CreateDirectory(dir);
-        var stamp = Guid.NewGuid().ToString("N");
-        _jobFile = Path.Combine(dir, $"job-{stamp}.json");
-        _progressFile = Path.Combine(dir, $"progress-{stamp}.jsonl");
-        File.WriteAllText(_progressFile, "");
-        _progressPos = 0;
-        _partial.Clear();
-        job.ProgressFile = _progressFile;
-        job.DeleteShortcuts = Settings.DeleteNewShortcuts;
+        try
+        {
+            var dir = Path.Combine(Settings.DataDir, "jobs");
+            Directory.CreateDirectory(dir);
+            var stamp = Guid.NewGuid().ToString("N");
+            _jobFile = Path.Combine(dir, $"job-{stamp}.json");
+            _progressFile = Path.Combine(dir, $"progress-{stamp}.jsonl");
+            File.WriteAllText(_progressFile, "");
+            _progressPos = 0;
+            _partial.Clear();
+            job.ProgressFile = _progressFile;
+            job.DeleteShortcuts = Settings.DeleteNewShortcuts;
 
-        _worker = Worker.StartElevated(job, _jobFile);
+            _worker = Worker.StartElevated(job, _jobFile);
+        }
+        catch (Exception ex)
+        {
+            // Blocked by an antivirus, disk full…: without this the queue would stay "running" until restart.
+            foreach (var i in items.Where(i => _elevatedJobs.ContainsKey(i.Id)))
+                Finish(i, UpdState.Failed, "x_worker", "", ex.Message);
+            EndJob();
+            return;
+        }
         if (_worker == null)
         {
             _queueStopping = true;
@@ -1523,6 +1614,8 @@ public sealed class AppState
     void PollProgress()
     {
         if (_progressFile == null) return;
+        // Asked before reading: lines written just before the exit are then always seen.
+        bool exited = _worker?.HasExited == true;
         try
         {
             using var fs = new FileStream(_progressFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -1549,7 +1642,7 @@ public sealed class AppState
         }
         catch { }
 
-        if (JobRunning && _worker != null && _worker.HasExited)
+        if (JobRunning && exited)
         {
             // Worker died without saying "done".
             foreach (var i in _jobItems!.Where(i => _elevatedJobs.ContainsKey(i.Id) &&
@@ -1729,9 +1822,11 @@ public sealed class AppState
         var dirs = new List<(string app, string dir)>();
         foreach (var it in items)
         {
-            var a = Apps.FirstOrDefault(x => !string.IsNullOrEmpty(x.InstallLocation) && Scanner.SameApp(x.Name, it.Name));
-            var d = a?.InstallLocation?.TrimEnd('\\');
-            if (string.IsNullOrEmpty(d) || d.Length < 4 || !Directory.Exists(d)) continue;
+            // The linked program first: a loose name match could name (and close) a different one.
+            var a = Apps.FirstOrDefault(x => x.Key == it.IconKey)
+                ?? Apps.FirstOrDefault(x => !string.IsNullOrEmpty(x.InstallLocation) && Scanner.SameApp(x.Name, it.Name));
+            var d = a?.InstallLocation?.Replace('/', '\\').TrimEnd('\\');
+            if (string.IsNullOrEmpty(d) || d.Length < 4 || !Directory.Exists(d) || IsSharedFolder(d)) continue;
             if (self.StartsWith(d, StringComparison.OrdinalIgnoreCase)) continue;
             dirs.Add((it.Name, d + "\\"));
         }
@@ -1747,6 +1842,20 @@ public sealed class AppState
         }
         return res;
     }
+
+    /// <summary>Some installers register "C:\Program Files" or the Windows folder itself: everything running would match.</summary>
+    static bool IsSharedFolder(string dir) => new[]
+    {
+        Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
+        Environment.SpecialFolder.CommonProgramFiles, Environment.SpecialFolder.CommonProgramFilesX86,
+        Environment.SpecialFolder.Windows, Environment.SpecialFolder.CommonApplicationData,
+        Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.LocalApplicationData,
+        Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.DesktopDirectory,
+    }.Select(f => Environment.GetFolderPath(f)).Any(shared => shared.Length > 0 &&
+        (shared + "\\").StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase)) ||
+        dir.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            StringComparison.OrdinalIgnoreCase) ||
+        dir.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase);
 
     static void CloseAll(IEnumerable<Process> procs)
     {

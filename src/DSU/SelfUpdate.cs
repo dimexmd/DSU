@@ -64,7 +64,7 @@ public static class SelfUpdate
     public static async Task<(CheckResult result, Release? release)> CheckAsync(bool includeTest, CancellationToken ct = default)
     {
         using var http = NewClient();
-        var resp = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=20", ct);
+        var resp = await http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=100", ct);
         resp.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
 

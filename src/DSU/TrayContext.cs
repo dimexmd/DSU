@@ -92,7 +92,7 @@ public sealed class TrayContext : ApplicationContext
 
     public async Task RunCheck()
     {
-        if (_form?.UpdatingDsu == true || _state.Checking || _state.JobRunning) return;
+        if (_form?.UpdatingDsu == true || _state.Checking || _state.JobRunning || _state.Preparing) return;
         _timer.Stop();
         await _state.CheckAsync(notify: true);
         var s = _state.Settings;
@@ -112,6 +112,7 @@ public sealed class TrayContext : ApplicationContext
             return;
         }
         var interval = TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours, 1, 168));
+        delay ??= _state.RetryDelay;
         var wait = delay ?? ((s.LastCheck ?? DateTime.Now) + interval - DateTime.Now);
         if (wait < TimeSpan.FromSeconds(1)) wait = TimeSpan.FromSeconds(1);
         _state.NextCheck = DateTime.Now + wait;

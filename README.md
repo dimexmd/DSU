@@ -1,5 +1,9 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0.6
+
+When the winget catalog is unavailable, DSU keeps the updates found by the last successful check, shows their date and retries sooner. Restart and "another installation is running" results from winget are now recognized. Programs from shared folders such as Program Files are no longer offered for closing.
+
 ## 2.0.5
 
 Publisher checks now show partial results and a count of successful checks. Hover over the result or the status bar to see which applications could not be checked and why.

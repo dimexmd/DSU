@@ -49,9 +49,10 @@ public static class Updater
                 // Windows Update driver: its own download + install, no winget involved
                 report(new JobEvent { Id = it.Id, State = UpdState.Running, Phase = "install", Percent = -1 });
                 (bool ok, bool reboot, string wwhat) r;
+                var error = "";
                 try { r = await Task.Run(() => WinUpdate.Install(it.Id), ct); }
-                catch (Exception ex) { r = (false, false, "x_wu_fail"); _ = ex; }
-                report(new JobEvent { Id = it.Id, State = r.ok ? UpdState.Done : UpdState.Failed, What = r.wwhat });
+                catch (Exception ex) { r = (false, false, "x_wu_fail"); error = ex.Message; }
+                report(new JobEvent { Id = it.Id, State = r.ok ? UpdState.Done : UpdState.Failed, What = r.wwhat, Detail = error });
                 continue;
             }
 

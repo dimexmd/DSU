@@ -15,6 +15,17 @@ public sealed partial class MainForm
         if (report.HasErrors || !report.HasWarnings || report.VendorCount != "2/3" ||
             !report.Timings().Contains("Example — HTTP 503"))
             throw new InvalidDataException("Partial publisher checks");
+        if (Winget.Explain(unchecked((int)0x8A150102), "").outcome != Winget.Outcome.Busy ||
+            Winget.Explain(unchecked((int)0x8A150109), "") != (Winget.Outcome.Ok, "x_reboot", "") ||
+            Winget.Explain(unchecked((int)0x8A15010A), "").outcome != Winget.Outcome.Failed)
+            throw new InvalidDataException("winget installer codes");
+        InstalledApp Local(string name, string version) => new() { Name = name, Version = version };
+        UpdateItem Offer(string name) => new() { Name = name, Id = "test." + name, Current = "1.0", Available = "2.0", IconKey = name + "|1.0" };
+        var kept = AppState.CarryOver(new[] { Offer("Same"), Offer("Newer"), Offer("Updated"), Offer("Removed") },
+            new() { Local("Same", "1.0"), Local("Newer", "1.0"), Local("Updated", "1.0"), Local("Removed", "1.0") },
+            new() { Local("Same", "1.0"), Local("Newer", "1.5"), Local("Updated", "2.0") });
+        if (kept.Count != 2 || kept[0].Current != "1.0" || kept[1].Current != "1.5" || kept[1].IconKey != "Newer|1.5")
+            throw new InvalidDataException("Offline update list");
         static string? Page(string body) => CustomSources.ReadPage(body, "2.0", "https://example.org/", "Example").version;
         if (Page("<b>Example 2.1</b> (99.9 MB)") != "2.1" ||
             Page("<script type='application/ld+json'>{\"softwareVersion\":\"2.3\"}</script>") != "2.3" ||
