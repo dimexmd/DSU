@@ -71,4 +71,4 @@ After a Store scan, `store-catalog.txt` in the data folder lists package identif
 
 ## Build
 
-Push to `main` builds a test version (Actions → artifact). A `vX.Y.Z` tag publishes a release.
+Push to `main` builds a test version (Actions → artifact). A commit titled `Release DSU X.Y.Z` publishes a stable release, the build creates its tag.

@@ -1,11 +1,11 @@
 name: Build
 
 # Push to main → test build: pre-release "vX.Y.Z-test.N" with DSU.exe and DSU-full.exe.
-# Tag vX.Y.Z → the same two files are published as a GitHub release (DSU updates itself from it).
+# Commit "Release DSU X.Y.Z" in main → the same two files are published as a stable release (DSU updates
+# itself from it). The build creates the tag itself, after the checks: no manual tag is needed.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -13,8 +13,6 @@ permissions:
 
 jobs:
   build:
-    # A stable release commit is published by the tag workflow only.
-    if: github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release DSU ')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,9 +24,20 @@ jobs:
       - name: Build label
         id: label
         shell: pwsh
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if ("${{ github.ref }}".StartsWith("refs/tags/v")) { $b = "release" } else { $b = "test-${{ github.run_number }}" }
+          $b = "test-${{ github.run_number }}"
           $v = ([xml](Get-Content src/DSU/DSU.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ("${{ github.event_name }}" -eq "push" -and "$env:MESSAGE".StartsWith("Release DSU ")) {
+            $title = ("$env:MESSAGE" -split "\n")[0].Trim()
+            if ($title -ne "Release DSU $v") { throw "Commit '$title' does not match version $v in DSU.csproj" }
+            if (!(Get-Content RELEASE.md -Raw).Contains($v)) { throw "RELEASE.md does not describe $v" }
+            $tag = git ls-remote origin "refs/tags/v$v"
+            if ($LASTEXITCODE -ne 0) { throw "Cannot read tags" }
+            if ($tag -and !"$tag".StartsWith("${{ github.sha }}")) { throw "v$v is already released from another commit" }
+            $b = "release"
+          }
           "build=$b" >> $env:GITHUB_OUTPUT
           "version=$v" >> $env:GITHUB_OUTPUT
 
@@ -83,7 +92,7 @@ jobs:
       # Test build → GitHub pre-release: direct download links, and DSU can update itself to it
       # (setting "Получать тестовые версии DSU").
       - name: Test pre-release
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.label.outputs.build != 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.label.outputs.version }}-test.${{ github.run_number }}
@@ -93,9 +102,11 @@ jobs:
           files: dist/*
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.label.outputs.build == 'release'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.label.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: DSU ${{ steps.label.outputs.version }}
           prerelease: false
           make_latest: true
