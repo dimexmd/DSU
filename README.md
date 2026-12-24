@@ -1,5 +1,9 @@
 # DIMEX Software Updater (DSU)
 
+## 2.0.7
+
+In All programs, a group that was empty when you arranged the groups now appears in its usual place instead of at the bottom, so available updates stay on top. DSU offers its own new version only after the release files are uploaded.
+
 ## 2.0.6
 
 When the winget catalog is unavailable, DSU keeps the updates found by the last successful check, shows their date and retries sooner. Restart and "another installation is running" results from winget are now recognized. Programs from shared folders such as Program Files are no longer offered for closing.

@@ -80,11 +80,14 @@ public static class SelfUpdate
             var ver = new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value), rank);
             string? asset = null, digest = null;
             foreach (var a in r.GetProperty("assets").EnumerateArray())
-                if (string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase) &&
+                    a.GetProperty("state").GetString() == "uploaded")
                 {
                     asset = a.GetProperty("browser_download_url").GetString();
                     digest = a.TryGetProperty("digest", out var hash) ? hash.GetString() : null;
                 }
+            // The release page appears minutes before the build uploads its files: not an update yet.
+            if (asset == null) continue;
             var page = r.GetProperty("html_url").GetString() ?? $"https://github.com/{Repo}/releases";
             if (best == null || ver > best.Version) best = new Release(ver, tag, asset, page,
                 r.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "", digest);

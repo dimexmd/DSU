@@ -582,8 +582,11 @@ public sealed partial class MainForm
                 RowStatus.SelfUpdate or RowStatus.SelfUpdating => "group_auto", RowStatus.Store => "rs_store",
                 _ => Keys[Array.IndexOf(Categories,Category(r))]
             }).ToList();
-            var order = (State.Settings.ProgramGroupOrder ?? new List<string>())
-                .Concat(groups.Select(g => g.Key)).Distinct().ToList();
+            var order = (State.Settings.ProgramGroupOrder ?? new List<string>()).Distinct().ToList();
+            // A group that was empty when the order was saved goes to its usual place, not to the bottom.
+            for (int i = 0; i < groups.Count; i++)
+                if (!order.Contains(groups[i].Key))
+                    order.Insert(i == 0 ? 0 : order.IndexOf(groups[i - 1].Key) + 1, groups[i].Key);
             if (filter == Filter.All)
                 groups = groups.OrderBy(g => order.IndexOf(g.Key)).ToList();
 
