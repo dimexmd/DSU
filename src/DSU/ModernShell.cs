@@ -97,7 +97,7 @@ public sealed partial class MainForm
         readonly C.DockPanel layout = new();
         readonly C.DockPanel side = new() { Width=222 };
         readonly C.StackPanel aboutNav = new();
-        readonly C.TextBlock brandLabel=Text("DIMEX\nSoftware Updater",15,true);
+        readonly C.StackPanel brand=Brand(30,14);
         readonly C.StackPanel nav = new(), content = new(), notices = new();
         readonly C.Primitives.UniformGrid tiles = new() { Rows = 1, Columns = 7 };
         readonly C.TextBox search = new();
@@ -195,6 +195,29 @@ public sealed partial class MainForm
             VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis,
             Foreground = Paint(color ?? Theme.P.Text), ToolTip = s
         };
+        /// <summary>The app's name as a logo: large DC, a thin line, "Software Updater" in two rows.</summary>
+        static C.StackPanel Brand(double large, double small)
+        {
+            var dc = Text("DC", large, true);
+            dc.FontWeight = W.FontWeights.Bold;
+            dc.Margin = new W.Thickness(0,0,0,large/15);
+            var line = new C.Border { Width = Math.Max(1, large/30), Height = small*2.1, Opacity = .35,
+                VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(small*.6,0,small*.6,0) };
+            var name = Text("Software\nUpdater", small, true);
+            dc.ToolTip = name.ToolTip = T("app_title");
+            var panel = new C.StackPanel { Orientation = C.Orientation.Horizontal };
+            panel.Children.Add(dc);
+            panel.Children.Add(line);
+            panel.Children.Add(name);
+            PaintBrand(panel, Theme.P.Text);
+            return panel;
+        }
+        static void PaintBrand(C.StackPanel panel, Color color)
+        {
+            foreach (var part in panel.Children)
+                if (part is C.TextBlock text) text.Foreground = Paint(color);
+                else if (part is C.Border line) line.Background = Paint(color);
+        }
         static C.Button Button(object label, Action? action = null, bool primary = false)
         {
             var btn = new C.Button { Content = label, Background = primary ? Blue : Paint(Theme.P.Panel),
@@ -252,9 +275,9 @@ public sealed partial class MainForm
             using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("dimex-logo.png")!;
             eagle = BitmapSource(stream);
             logo.Children.Add(new C.Image { Source = eagle, Width = 54, Height = 54, Margin = new W.Thickness(10,18,8,0), VerticalAlignment = W.VerticalAlignment.Top });
-            var brand=brandLabel;
             brand.VerticalAlignment = W.VerticalAlignment.Top;
-            brand.Margin = new W.Thickness(0,21,0,0);
+            brand.Height = 54;
+            brand.Margin = new W.Thickness(2,18,0,0);
             logo.Children.Add(brand);
             Dock(side,logo,C.Dock.Top);
             Root.SizeChanged+=(_,_)=>SizeDrawer();
@@ -379,7 +402,7 @@ public sealed partial class MainForm
             aboutNav.Children.Clear();
             var palette=Theme.Nav(State.Settings.NavColor);
             side.Background=new M.LinearGradientBrush(Paint(palette.Top).Color,Paint(palette.Bottom).Color,90);
-            brandLabel.Foreground=Paint(palette.LightBg?Theme.P.Text:Color.White);
+            PaintBrand(brand,palette.LightBg?Theme.P.Text:Color.White);
             static M.Brush WhiteTint(byte alpha) => new M.SolidColorBrush(M.Color.FromArgb(alpha,255,255,255));
             foreach(var v in Enum.GetValues<View>())
             {
@@ -504,7 +527,7 @@ public sealed partial class MainForm
             if (State.LastError is string error) notices.Children.Add(Text(error,13,false,Red));
             if (State.NewDsu is {} rel && !Busy && page is View.Programs or View.Log)
             {
-                var notice=Command("↓   DSU  "+VersionLabel(rel)+"    ·    "+T("btn_self_update"),()=>Offer(rel),true);
+                var notice=Command("↓   DC Software Updater  "+VersionLabel(rel)+"    ·    "+T("btn_self_update"),()=>Offer(rel),true);
                 notice.HorizontalAlignment=W.HorizontalAlignment.Right;
                 notices.Children.Add(notice);
             }
@@ -1064,14 +1087,13 @@ public sealed partial class MainForm
                 waves.Children.Add(new System.Windows.Shapes.Path { Data=M.Geometry.Parse(path),Fill=fill });
             }
             hero.Children.Add(waves);
-            var brand=new C.StackPanel { Orientation=C.Orientation.Horizontal,VerticalAlignment=W.VerticalAlignment.Center };
-            brand.Children.Add(new C.Image { Source=eagle,Width=114,Height=114,Margin=new W.Thickness(28,0,22,0) });
+            var heroRow=new C.StackPanel { Orientation=C.Orientation.Horizontal,VerticalAlignment=W.VerticalAlignment.Center };
+            heroRow.Children.Add(new C.Image { Source=eagle,Width=114,Height=114,Margin=new W.Thickness(28,0,22,0) });
             var name=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
-            name.Children.Add(Text("DIMEX",36,true));
-            name.Children.Add(Text("Software Updater",26));
+            name.Children.Add(Brand(50,22));
             name.Children.Add(Text(CurrentLabel+"   ·   "+SelfUpdate.Variant+"   ·   x64",16,false,Muted));
-            brand.Children.Add(name);
-            hero.Children.Add(brand);
+            heroRow.Children.Add(name);
+            hero.Children.Add(heroRow);
             var banner=Panel(hero,0);
             banner.SizeChanged+=(_,_)=>{
                 hero.Clip=new M.RectangleGeometry(new W.Rect(0,0,hero.ActualWidth,hero.ActualHeight),10,10);

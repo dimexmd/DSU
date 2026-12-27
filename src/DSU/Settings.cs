@@ -140,6 +140,7 @@ public sealed class Settings
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // The name before 2.0.8, kept on purpose: a new one would leave the old entry and start the app twice.
     const string RunName = "DIMEX Software Updater";
 
     public static void ApplyAutoStart(bool on)

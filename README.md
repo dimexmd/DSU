@@ -1,4 +1,8 @@
-# DIMEX Software Updater (DSU)
+# DC Software Updater (DSU)
+
+## 2.0.8
+
+The app is now called DC Software Updater. Settings, file names and updates from earlier versions are unaffected. CrystalDiskInfo and CrystalDiskMark links open the right section of the download page.
 
 ## 2.0.7
 

@@ -101,7 +101,7 @@ static class Program
             Loc.T("app_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    /// <summary>Other running DIMEX Software Updater copies with a lower version than this one.</summary>
+    /// <summary>Other running copies of this app (also under its name before 2.0.8) with a lower version than this one.</summary>
     static List<Process> OlderCopiesRunning()
     {
         var res = new List<Process>();
@@ -116,7 +116,7 @@ static class Program
                     p.MainModule?.FileName is { } file)
                 {
                     var fvi = FileVersionInfo.GetVersionInfo(file);
-                    if (fvi.ProductName == "DIMEX Software Updater" &&
+                    if (fvi.ProductName is "DC Software Updater" or "DIMEX Software Updater" &&
                         new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart) < new Version(mine.Major, mine.Minor, Math.Max(0, mine.Build)))
                         keep = true;
                 }

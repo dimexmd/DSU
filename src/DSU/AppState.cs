@@ -1658,7 +1658,7 @@ public sealed class AppState
         if (e.JobDone)
         {
             if (e.What == "x_shortcuts")
-                Journal.Add(new JournalEntry { Time = DateTime.Now, Name = Loc.T("j_desktop"), Method = "DSU", What = e.What, Arg = e.Arg, Ok = true });
+                Journal.Add(new JournalEntry { Time = DateTime.Now, Name = Loc.T("j_desktop"), Method = "DC Software Updater", What = e.What, Arg = e.Arg, Ok = true });
             EndJob();
             return;
         }

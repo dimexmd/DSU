@@ -9,9 +9,9 @@
     <AssemblyName>DSU</AssemblyName>
     <RootNamespace>DSU</RootNamespace>
     <UseWPF>true</UseWPF>
-    <Version>2.0.7</Version>
-    <Product>DIMEX Software Updater</Product>
-    <AssemblyTitle>DIMEX Software Updater</AssemblyTitle>
+    <Version>2.0.8</Version>
+    <Product>DC Software Updater</Product>
+    <AssemblyTitle>DC Software Updater</AssemblyTitle>
     <Company>DIMEX</Company>
     <Copyright>DIMEX</Copyright>
     <ApplicationIcon>app.ico</ApplicationIcon>

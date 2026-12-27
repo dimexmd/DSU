@@ -14,7 +14,7 @@ public static class WinUpdate
     {
         var t = Type.GetTypeFromProgID("Microsoft.Update.Session") ?? throw new InvalidOperationException("Windows Update Agent");
         dynamic s = Activator.CreateInstance(t)!;
-        try { s.ClientApplicationID = "DIMEX Software Updater"; } catch { }
+        try { s.ClientApplicationID = "DC Software Updater"; } catch { }
         return s;
     }
 

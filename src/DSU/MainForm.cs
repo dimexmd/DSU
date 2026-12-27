@@ -363,7 +363,7 @@ public sealed partial class MainForm : Form
             Location = new Point(2, 0),
             BackColor = Color.Transparent,
         };
-        _logoText.Text = "DIMEX\nSoftware Updater";
+        _logoText.Text = "DC\nSoftware Updater";
         _logoText.Font = new Font("Segoe UI Semibold", 10.5f);
         _logoText.AutoSize = true;
         _logoText.BackColor = Color.Transparent;
@@ -2379,7 +2379,7 @@ public sealed partial class MainForm : Form
             Margin = new Padding(0, 0, 16, 0),
         };
         var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        names.Controls.Add(new Label { Text = "DIMEX Software Updater", AutoSize = true, Font = new Font("Segoe UI Semibold", 16f) });
+        names.Controls.Add(new Label { Text = "DC Software Updater", AutoSize = true, Font = new Font("Segoe UI Semibold", 16f) });
         names.Controls.Add(new Label { Text = Loc.F("set_version", SelfUpdate.DisplayVersion), AutoSize = true, ForeColor = Muted, Margin = new Padding(3, 2, 0, 0) });
         head.Controls.Add(logo);
         head.Controls.Add(names);
