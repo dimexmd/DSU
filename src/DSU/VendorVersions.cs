@@ -52,7 +52,7 @@ internal static class VendorVersions
     static readonly SemaphoreSlim Slots = new(4);
 
     internal static async Task<ScanStatus> CheckAsync(IEnumerable<InstalledApp> apps, CancellationToken ct,
-        IReadOnlyList<InstalledApp>? previous = null, CheckReport? report = null)
+        IReadOnlyList<InstalledApp>? previous = null, CheckReport? report = null, bool force = false)
     {
         var candidates = apps.ToArray();
         if (candidates.Length == 0) return ScanStatus.Skipped;
@@ -67,10 +67,11 @@ internal static class VendorVersions
         {
             var key = group.Key!;
             var repo = key.Contains('/') || PublisherFeeds.All.ContainsKey(key) ? key : null;
-            var saved = previous?.FirstOrDefault(a => a.VendorVersion != null &&
-                (a.VendorKey ?? Product(a)) == key && a.VendorCheckedUtc <= DateTime.UtcNow &&
-                DateTime.UtcNow - a.VendorCheckedUtc < TimeSpan.FromHours(6));
-            var version = saved?.VendorVersion;
+            var last = previous?.FirstOrDefault(a => a.VendorVersion != null && (a.VendorKey ?? Product(a)) == key);
+            var (lastVersion, lastChecked) = (last?.VendorVersion, last?.VendorCheckedUtc ?? default);
+            var saved = !force && lastChecked <= DateTime.UtcNow &&
+                DateTime.UtcNow - lastChecked < TimeSpan.FromHours(6) ? last : null;
+            var version = saved == null ? null : lastVersion;
             if (version == null)
             {
                 await Slots.WaitAsync(ct);
@@ -94,13 +95,16 @@ internal static class VendorVersions
                 finally { Slots.Release(); }
             }
             ct.ThrowIfCancellationRequested();
+            // The site didn't answer: keep the last known version, with its old time, so the next check asks again.
+            var shown = version ?? lastVersion;
+            var checkedUtc = version == null && lastVersion != null || saved != null ? lastChecked : DateTime.UtcNow;
             foreach (var app in group)
             {
                 // AIDA64's registry entry may omit the build component.
-                app.VendorVersion = key == "aida" && version != null && app.Version.Count(c => c == '.') == 1
-                    ? string.Join(".", version.Split('.').Take(2)) : version;
+                app.VendorVersion = key == "aida" && shown != null && app.Version.Count(c => c == '.') == 1
+                    ? string.Join(".", shown.Split('.').Take(2)) : shown;
                 app.VendorKey = repo;
-                app.VendorCheckedUtc = saved?.VendorCheckedUtc ?? DateTime.UtcNow;
+                app.VendorCheckedUtc = checkedUtc;
             }
             return version == null ? ScanStatus.Error : saved == null ? ScanStatus.Finished : ScanStatus.Cached;
         }));

@@ -27,7 +27,11 @@ internal static class StoreCatalog
         {
             await Parallel.ForEachAsync(packages,
                 new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = budget.Token },
-                async (app, ct) => { app.CatalogVersion = await CheckAsync(app, ct); });
+                async (app, ct) =>
+                {
+                    var version = await CheckAsync(app, ct);
+                    if (version != null || !NoAnswer(app.CatalogDiagnostic)) app.CatalogVersion = version;
+                });
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested) { }
         cancellation.ThrowIfCancellationRequested();
@@ -83,6 +87,10 @@ internal static class StoreCatalog
             return null;
         }
     }
+
+    /// <summary>The Store catalog could not be reached (no network, timeout, server error): the last known version stays.</summary>
+    internal static bool NoAnswer(string? diagnostic) => diagnostic != null &&
+        Regex.IsMatch(diagnostic, "^(?:lookup|product|scan):") && !diagnostic.EndsWith(":NotFound", StringComparison.Ordinal);
 
     internal static bool IsRealtek(string? family) =>
         string.Equals(family, "RealtekSemiconductorCorp.RealtekAudioControl_dt26b99r8h8gj", StringComparison.OrdinalIgnoreCase);

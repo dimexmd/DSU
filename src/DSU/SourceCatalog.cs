@@ -114,12 +114,22 @@ internal static class SourceCatalog
         PublisherFeeds.All.TryGetValue(key, out var feed) ? feed.Page ?? feed.Url :
         Repository.IsMatch(key) ? $"https://github.com/{key}/releases/latest" : null;
 
+    static async Task<HttpResponseMessage> AskAsync(Uri address, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.UserAgent.ParseAdd("DIMEX-Software-Updater/1.0");
+        return await Http.SendAsync(request, ct);
+    }
+
     internal static async Task<string?> LatestAsync(string repo, CancellationToken ct)
     {
         if (!Repository.IsMatch(repo)) return null;
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
-        request.Headers.UserAgent.ParseAdd("DIMEX-Software-Updater/1.0");
-        using var response = await Http.SendAsync(request, ct);
+        var address = new Uri($"https://api.github.com/repos/{repo}/releases/latest");
+        using var first = await AskAsync(address, ct);
+        // A renamed or moved repository answers with its new address. Follow it once, inside api.github.com only.
+        var moved = (int)first.StatusCode is 301 or 302 or 307 or 308 && first.Headers.Location is { } to ? new Uri(address, to) : null;
+        using var second = moved is { Scheme: "https", Host: "api.github.com" } ? await AskAsync(moved, ct) : null;
+        var response = second ?? first;
         response.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
         var release = doc.RootElement;

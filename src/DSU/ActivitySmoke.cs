@@ -26,6 +26,16 @@ public sealed partial class MainForm
             new() { Local("Same", "1.0"), Local("Newer", "1.5"), Local("Updated", "2.0") });
         if (kept.Count != 2 || kept[0].Current != "1.0" || kept[1].Current != "1.5" || kept[1].IconKey != "Newer|1.5")
             throw new InvalidDataException("Offline update list");
+        var known = new List<InstalledApp> { Local("Site", "1.0"), Local("Gone", "1.0") };
+        known[0].VendorVersion = "2.0";
+        known[0].CatalogVersion = "1.0";
+        var rescan = new List<InstalledApp> { Local("Site", "1.1"), Local("New", "1.0") };
+        AppState.CarrySites(known, rescan);
+        if (rescan[0].VendorVersion != "2.0" || rescan[0].CatalogVersion != null || rescan[1].VendorVersion != null ||
+            !StoreCatalog.NoAnswer("product:timeout") || StoreCatalog.NoAnswer("older:1.0.0.0") || StoreCatalog.NoAnswer("lookup:NotFound") ||
+            !Winget.HashOverrideOff("{\"adminSettings\":{\"InstallerHashOverride\": false}}") ||
+            Winget.HashOverrideOff("{\"adminSettings\":{\"InstallerHashOverride\":true}}"))
+            throw new InvalidDataException("Saved site versions");
         static string? Page(string body) => CustomSources.ReadPage(body, "2.0", "https://example.org/", "Example").version;
         if (Page("<b>Example 2.1</b> (99.9 MB)") != "2.1" ||
             Page("<script type='application/ld+json'>{\"softwareVersion\":\"2.3\"}</script>") != "2.3" ||

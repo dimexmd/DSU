@@ -217,15 +217,20 @@ public static class SelfUpdate
         finally { dir.Delete(true); }
     }
 
-    public static void CleanupOld()
+    /// <summary>Deletes the previous version after an update. It may still be closing: a few tries, one second apart.</summary>
+    public static void CleanupOld() => _ = Task.Run(async () =>
     {
-        try
+        var old = Environment.ProcessPath + ".old";
+        for (int i = 0; i < 10; i++)
         {
-            var old = Environment.ProcessPath + ".old";
-            if (File.Exists(old)) File.Delete(old);
+            try
+            {
+                if (File.Exists(old)) File.Delete(old);
+                return;
+            }
+            catch { await Task.Delay(1000); }
         }
-        catch { }
-    }
+    });
 
     public static void OpenUrl(string url)
     {

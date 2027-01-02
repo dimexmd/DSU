@@ -62,7 +62,8 @@ public sealed class TrayContext : ApplicationContext
         bool overdue = s.LastCheck == null || DateTime.Now - s.LastCheck > TimeSpan.FromHours(Math.Max(1, s.CheckIntervalHours));
         // Started with Windows: give the system a minute before the first check.
         Schedule(s.CheckAtStartup ? TimeSpan.FromSeconds(startHidden ? 60 : 2) :
-            s.AutoCheck && overdue ? TimeSpan.FromHours(Math.Clamp(s.CheckIntervalHours,1,168)) : null);
+            // not at the start itself, but soon: a PC that is on for less than the interval must get its check too
+            s.AutoCheck && overdue ? TimeSpan.FromMinutes(10) : null);
     }
 
     void BuildMenu()

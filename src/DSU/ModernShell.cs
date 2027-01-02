@@ -1091,7 +1091,9 @@ public sealed partial class MainForm
             heroRow.Children.Add(new C.Image { Source=eagle,Width=114,Height=114,Margin=new W.Thickness(28,0,22,0) });
             var name=new C.StackPanel { VerticalAlignment=W.VerticalAlignment.Center };
             name.Children.Add(Brand(50,22));
-            name.Children.Add(Text(CurrentLabel+"   ·   "+SelfUpdate.Variant+"   ·   x64",16,false,Muted));
+            var build=Text(CurrentLabel+"   ·   "+SelfUpdate.Variant+"   ·   x64",16,false,Muted);
+            build.HorizontalAlignment=W.HorizontalAlignment.Center;
+            name.Children.Add(build);
             heroRow.Children.Add(name);
             hero.Children.Add(heroRow);
             var banner=Panel(hero,0);

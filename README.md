@@ -1,5 +1,9 @@
 # DC Software Updater (DSU)
 
+## 2.0.9
+
+Known updates stay in the list when a publisher site, the Store or your own source does not answer, and a single check reports the error instead of "latest version". An uninstalled program leaves Available updates right away, and skipped versions no longer trigger notifications. An overdue automatic check runs 10 minutes after the start even when the check at startup is off. Skipping the installer hash check is allowed only while the update runs.
+
 ## 2.0.8
 
 The app is now called DC Software Updater. Settings, file names and updates from earlier versions are unaffected. CrystalDiskInfo and CrystalDiskMark links open the right section of the download page.

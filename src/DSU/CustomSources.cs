@@ -66,7 +66,9 @@ public static class CustomSources
             using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{owner}/{repo}/releases/latest");
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             using var resp = await Http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) return (null, $"https://github.com/{owner}/{repo}/releases", new());
+            // 404 = no releases. Anything else (rate limit, server error) is a failed check, not "no version".
+            if (resp.StatusCode != System.Net.HttpStatusCode.NotFound) resp.EnsureSuccessStatusCode();
+            else return (null, $"https://github.com/{owner}/{repo}/releases", new());
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
             var name = doc.RootElement.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";

@@ -1773,11 +1773,12 @@ public sealed partial class MainForm : Form
                 _menu.Items.Add(Loc.T("menu_update"), null, async (_, _) => await UpdateItems(items)).Enabled = !busy;
             _menu.Items.Add(Loc.T(fi.Ignored ? "menu_unignore" : "menu_ignore"), null,
                 (_, _) => { foreach (var i in items) _state.SetIgnored(i, !fi.Ignored); });
-            _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
+            if (fi.Source != WinUpdate.Src)
+                _menu.Items.Add(Loc.F("menu_notes", fi.Available), null, async (_, _) => await OpenReleaseNotes(fi));
             if (rowsSel.Count == 1 && fi.AltSource != null)
                 _menu.Items.Add(Loc.F("menu_switch_src", Choco.SourceName(fi.AltSource)!, fi.AltAvailable ?? ""), null,
                     (_, _) => _state.SwitchSource(fi)).Enabled = !busy;
-            if (fi.Source != Choco.Src && fi.Source != Winget.Store) // install type / silent / hash are winget's options
+            if (fi.Source != Choco.Src && fi.Source != Winget.Store && fi.Source != WinUpdate.Src) // install type / silent / hash are winget's options
                 _menu.Items.Add(Loc.T("menu_options"), null, (_, _) =>
                 {
                     var cur = _state.Settings.PackageOptions.TryGetValue(fi.Id, out var o) ? o : new PackageOptions();

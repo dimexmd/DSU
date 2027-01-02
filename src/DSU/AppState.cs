@@ -154,18 +154,24 @@ public sealed class AppState
         Raise();
     }
 
-    /// <summary>Asks the program's own source for the newest version (stored like Chocolatey answers).</summary>
-    async Task RefreshCustom(InstalledApp a, CancellationToken ct = default)
+    /// <summary>Asks the program's own source for the newest version (stored like Chocolatey answers).
+    /// Returns the error text when the source didn't answer; the last known version stays then.</summary>
+    async Task<string?> RefreshCustom(InstalledApp a, CancellationToken ct = default)
     {
-        if (!Settings.CustomSources.TryGetValue(a.Name, out var src)) return;
+        if (!Settings.CustomSources.TryGetValue(a.Name, out var src)) return null;
         try
         {
             var (ver, url, _) = await CustomSources.CheckAsync(src, a.Version, ct, a.Name);
             ct.ThrowIfCancellationRequested();
             Web[a.Name] = new WebInfo { Version = ver ?? "", Url = url, Title = src.Kind, Checked = DateTime.Now };
+            return null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { if (ct.CanBeCanceled) Report?.Set("scan_custom",ScanStatus.Error); }
+        catch (Exception ex)
+        {
+            if (ct.CanBeCanceled) Report?.Set("scan_custom",ScanStatus.Error);
+            return ex.Message;
+        }
     }
 
     public async Task SetCustomSource(InstalledApp a, CustomSource? src)
@@ -198,14 +204,18 @@ public sealed class AppState
         if (Checking || JobRunning) return ("", false);
         if (r.Item == null && r.App?.SupportEnded == true) return (Loc.T("store_retired"), false);
         if (r.App?.IsWingetSource == true) return (Loc.T("winget_component"), false);
+        string? siteError = null;   // the publisher's site didn't answer
+        bool answered = true;       // another source knows this program
         try
         {
             if (Settings.SourceVendors && r.App is { } target && !IsAppIgnored(target) &&
                 !Settings.CustomSources.ContainsKey(target.Name) &&
                 (target.Scope != InstallScope.Store || Settings.SourceMsStore))
             {
-                await VendorVersions.CheckAsync(new[] { target }, CancellationToken.None);
-                if (r.Item == null && !Settings.CustomSources.ContainsKey(target.Name) &&
+                var sites = new CheckReport(Settings);
+                if (await VendorVersions.CheckAsync(new[] { target }, CancellationToken.None, Apps, sites, force: true) == ScanStatus.Error)
+                    siteError = sites.VendorDetails is { } d && d.StartsWith(target.Name + " — ") ? d[(target.Name.Length + 3)..] : Loc.T("sb_failed");
+                if (siteError == null && r.Item == null && !Settings.CustomSources.ContainsKey(target.Name) &&
                     !Settings.Mappings.ContainsKey(target.Name) && VendorVersions.Offer(target) is { } offer &&
                     (target.CatalogVersion == null || Classifier.CompareVersions(offer.Available, target.CatalogVersion) > 0))
                 {
@@ -236,7 +246,7 @@ public sealed class AppState
             }
             else if (r.App != null && Settings.CustomSources.ContainsKey(r.App.Name))
             {
-                await RefreshCustom(r.App);
+                if (await RefreshCustom(r.App) is { } failed) throw new InvalidOperationException(failed);
             }
             else if (r.App != null && Settings.Mappings.TryGetValue(r.App.Name, out var mid))
             {
@@ -255,6 +265,7 @@ public sealed class AppState
             else if (r.SourceText == Chocolatey.WebSource || (r.App != null && (IsPlainUnknown(r.App) || IsUncheckedSelf(r.App))))
             {
                 Web[name] = await Chocolatey.LookupAsync(name);
+                answered = Web[name].Version.Length > 0;
                 if (r.App != null && Settings.SourceWinget && NewerOnWeb(r.App) &&
                     await WingetByNameAsync(r.App, null, CancellationToken.None) is { } bi)
                 {
@@ -268,8 +279,9 @@ public sealed class AppState
                 if (store && !Settings.SourceMsStore) return (Loc.T("store_disabled"), false);
                 if (r.Item == null && r.App is { Scope: InstallScope.Store } package)
                 {
-                    package.CatalogVersion = await StoreCatalog.CheckAsync(package);
-                    if (package.CatalogVersion is { } version)
+                    var found = await StoreCatalog.CheckAsync(package);
+                    if (found != null || !StoreCatalog.NoAnswer(package.CatalogDiagnostic)) package.CatalogVersion = found;
+                    if (found is { } version)
                     {
                         SaveCache();
                         Raise();
@@ -316,6 +328,7 @@ public sealed class AppState
                     Raise();
                     return (Loc.T("store_manual"), false);
                 }
+                answered = e != null;
                 if (e != null && (e.Source != Winget.Store || Settings.SourceMsStore))
                 {
                     Items.RemoveAll(i => Cmp.Equals(i.Id, e.Id));
@@ -334,6 +347,8 @@ public sealed class AppState
             }
             SaveCache();
             Raise();
+            // Nobody else knows the program: "latest version" would be a guess.
+            if (siteError != null && r.Item == null && !answered) throw new InvalidOperationException(siteError);
             var now = BuildRows().FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             return now?.Status switch
             {
@@ -502,6 +517,27 @@ public sealed class AppState
             rows.Add(synthetic);
         foreach (var row in rows) row.ApplyCatalogSkip(Settings.SkippedVersions);
         return rows;
+    }
+
+    /// <summary>
+    /// Versions found on publisher sites and in the Store by the last check: shown until the new answers come
+    /// and kept when a site doesn't answer.
+    /// </summary>
+    internal static void CarrySites(List<InstalledApp> oldApps, List<InstalledApp> apps)
+    {
+        foreach (var a in apps)
+        {
+            var o = oldApps.FirstOrDefault(x => x.Scope == a.Scope && Cmp.Equals(x.Name, a.Name) &&
+                Cmp.Equals(x.Publisher, a.Publisher) && x.PackageFamilyName == a.PackageFamilyName &&
+                x.PackageArchitecture == a.PackageArchitecture);
+            if (o == null) continue;
+            a.VendorVersion = o.VendorVersion;
+            a.VendorKey = o.VendorKey;
+            a.VendorCheckedUtc = o.VendorCheckedUtc;
+            // Only a known update: "latest version" needs a fresh answer.
+            if (o.CatalogVersion is { } store && (o.BundleVersion == null) == (a.BundleVersion == null) &&
+                Classifier.CompareVersions(store, a.BundleVersion ?? a.Version) > 0) a.CatalogVersion = store;
+        }
     }
 
     /// <summary>
@@ -930,6 +966,9 @@ public sealed class AppState
         if (revision != _folderRevision || Checking || JobRunning) return false;
         IconsByKey = icons;
         IconsVersion++;
+        // an uninstalled program takes its update with it
+        Items.RemoveAll(i => i.IconKey != null && oldByKey.TryGetValue(i.IconKey, out var gone) &&
+            !fresh.Any(a => Cmp.Equals(a.Name, gone.Name)));
         Apps = fresh;
         SaveCache();
         Raise();
@@ -1033,6 +1072,7 @@ public sealed class AppState
             var folders = Settings.PortableFolders.ToList();
             var apps = await Task.Run(() => Scanner.Scan(folders)).WaitAsync(ct);
             ct.ThrowIfCancellationRequested();
+            CarrySites(Apps, apps.Where(a => !Settings.Mappings.ContainsKey(a.Name)).ToList());
             // Count the union of the Store catalog and Store-specific winget intervals.
             bool storeCommandRunning = false;
             async Task ScanCatalogAsync()
@@ -1132,7 +1172,7 @@ public sealed class AppState
                     ct.ThrowIfCancellationRequested();
                     _scan = null;
                     Items = only;
-                    var freshC = only.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
+                    var freshC = only.Where(i => i.State == UpdState.Available && !i.Ignored && !i.Skipped && _notified.Add(i.Id + "|" + i.Available)).ToList();
                     if (notify && freshC.Count > 0) NewUpdatesFound?.Invoke(freshC);
                 }
                 _scan = null;
@@ -1405,7 +1445,7 @@ public sealed class AppState
             _offlineChecks = wingetFailed ? _offlineChecks + 1 : 0;
             if (!wingetFailed) Settings.LastCheck = DateTime.Now;
 
-            var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && _notified.Add(i.Id + "|" + i.Available)).ToList();
+            var fresh = Items.Where(i => i.State == UpdState.Available && !i.Ignored && !i.Skipped && _notified.Add(i.Id + "|" + i.Available)).ToList();
             if (NewNvidiaDriver() is { } nvNew) fresh.Add(nvNew);
             if (notify && fresh.Count > 0) NewUpdatesFound?.Invoke(fresh);
 

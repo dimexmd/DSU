@@ -28,6 +28,10 @@ public static class Winget
         return null;
     }
 
+    /// <summary>"winget settings export" says that skipping the installer hash check is not allowed.</summary>
+    internal static bool HashOverrideOff(string export) =>
+        Regex.IsMatch(export, "\"InstallerHashOverride\"\\s*:\\s*false", RegexOptions.IgnoreCase);
+
     /// <param name="onSegment">Called for every piece of output between \r / \n — winget redraws its
     /// progress bar with \r, so this is how download progress is seen.</param>
     public static Task<(int code, string output)> RunAsync(string args, TimeSpan timeout,

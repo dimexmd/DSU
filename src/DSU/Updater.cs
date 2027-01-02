@@ -35,9 +35,42 @@ public static class Updater
     {
         var shortcutsBefore = deleteShortcuts ? DesktopShortcuts() : null;
         // --ignore-security-hash only works after this admin-only winget setting is on
+        bool restoreHash = false;
         if (items.Any(i => i.Options.SkipHash && i.Source != Choco.Src))
-            await Winget.RunAsync("settings --enable InstallerHashOverride", TimeSpan.FromMinutes(1), ct);
+        {
+            var (_, export) = await Winget.RunAsync("settings export", TimeSpan.FromMinutes(1), ct);
+            var (enabled, _) = await Winget.RunAsync("settings --enable InstallerHashOverride", TimeSpan.FromMinutes(1), ct);
+            restoreHash = enabled == 0 && Winget.HashOverrideOff(export);
+        }
+        try
+        {
+            await RunItemsAsync(items, e =>
+            {
+                // The same program is retried without admin rights after this queue: it still needs the setting.
+                if (e.State == UpdState.Failed && e.Arg == Winget.UserContextError &&
+                    items.Any(i => i.Id == e.Id && i.Options.SkipHash)) restoreHash = false;
+                report(e);
+            }, ct, stopBeforeNext, elevatedUi);
+        }
+        finally
+        {
+            // The check was allowed to be skipped for this queue only.
+            if (restoreHash)
+                try { await Winget.RunAsync("settings --disable InstallerHashOverride", TimeSpan.FromMinutes(1)); } catch { }
+        }
+        // Shortcuts the installers put on the desktop during these updates
+        var removed = new List<string>();
+        if (shortcutsBefore != null)
+            foreach (var f in DesktopShortcuts().Except(shortcutsBefore, StringComparer.OrdinalIgnoreCase))
+            {
+                try { File.Delete(f); removed.Add(Path.GetFileNameWithoutExtension(f)); } catch { }
+            }
+        report(new JobEvent { JobDone = true, What = removed.Count > 0 ? "x_shortcuts" : "", Arg = string.Join(", ", removed) });
+    }
 
+    static async Task RunItemsAsync(IReadOnlyList<JobItem> items, Action<JobEvent> report, CancellationToken ct,
+        Func<bool>? stopBeforeNext, bool elevatedUi)
+    {
         foreach (var it in items)
         {
             if (stopBeforeNext?.Invoke() == true) break;
@@ -186,14 +219,6 @@ public static class Updater
                 break;
             }
         }
-        // Shortcuts the installers put on the desktop during these updates
-        var removed = new List<string>();
-        if (shortcutsBefore != null)
-            foreach (var f in DesktopShortcuts().Except(shortcutsBefore, StringComparer.OrdinalIgnoreCase))
-            {
-                try { File.Delete(f); removed.Add(Path.GetFileNameWithoutExtension(f)); } catch { }
-            }
-        report(new JobEvent { JobDone = true, What = removed.Count > 0 ? "x_shortcuts" : "", Arg = string.Join(", ", removed) });
     }
 
     static HashSet<string> DesktopShortcuts()

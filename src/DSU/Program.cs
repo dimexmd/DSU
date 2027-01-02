@@ -25,8 +25,6 @@ static class Program
             }
             catch (Exception ex) { File.WriteAllText("ui-error.txt", ex.ToString()); return 1; }
         }
-        SelfUpdate.CleanupOld();
-
         bool afterUpdate = args.Contains("--after-update");
         bool restart = args.Contains("--restart");   // theme change: wait for the old copy to exit
         using var mutex = new Mutex(false, MutexName);
@@ -59,6 +57,8 @@ static class Program
             catch { }
             return 0;
         }
+
+        SelfUpdate.CleanupOld();   // only now: before this the old copy is still running
 
         try
         {
